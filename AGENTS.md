@@ -6,7 +6,7 @@ This repository uses a **PM + Concurrent Sub-Agent** workflow. Both the primary 
 
 ## 1. Roles & Delegation
 * **Primary Agent (PM):** Owns high-level design alignment, maintains `GAME_SPEC.md`, `ARCHITECTURE.md`, and `TICKETS.md`, breaks work into independent waves with strict file ownership, spawns sub-agents on isolated git worktrees, reviews & merges their branches into `main`, and keeps the user informed.
-* **Sub-Agents (Engineers):** Execute a single assigned ticket strictly inside their dedicated git worktree (`.worktrees/<ticket>`), never editing files outside their worktree or ticket file scope.
+* **Sub-Agents (Engineers):** Execute a single assigned ticket strictly inside their dedicated git worktree (`.worktrees/<ticket>`), never editing files outside their worktree or ticket file scope. Default sub-agent invocations to a lighter/cheaper model (`Model: "flash"`) unless a task explicitly requires a heavier model.
 
 ---
 
