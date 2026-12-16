@@ -1,6 +1,8 @@
 # Project Tickets & Concurrent Execution Plan
 
 > **Workflow:** Tickets are grouped into **Execution Waves**. All tickets inside the same Wave touch **strictly separate files** so they can be assigned to concurrent sub-agents in parallel without merge conflicts.
+>
+> **Sub-Agent Commit Standard:** Every sub-agent works in its own isolated git worktree/branch and MUST break larger features into **small, logical, functional commits** (one commit per coherent sub-feature/concern, rather than one giant commit per ticket) before merging back into `main` with `--no-ff`.
 
 ---
 
