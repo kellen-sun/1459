@@ -18,26 +18,38 @@ const RESOURCE_ICONS = {
 };
 
 const RESOURCE_FILLS = {
-  food: {
-    rich: '#cfe0b8',
-    standard: '#dde6ca',
-    barren: '#e6ead9',
+  food: '#d9e3c4',
+  wood: '#e5d1b2',
+  stone: '#d4dadf',
+  none: '#ede5d4',
+};
+
+const RUIN_STYLES = {
+  scouting: {
+    fill: '#e6fffa',
+    stroke: '#2c7a7b',
+    textColor: '#2c7a7b',
+    emblem: '🦅',
   },
-  wood: {
-    rich: '#dfc49f',
-    standard: '#e7d4b6',
-    barren: '#ede0ca',
+  construction: {
+    fill: '#fef5e7',
+    stroke: '#9c6615',
+    textColor: '#9c6615',
+    emblem: '🏗',
   },
-  stone: {
-    rich: '#c8cfd6',
-    standard: '#d8dde0',
-    barren: '#e2e5e6',
+  warfare: {
+    fill: '#fde8e8',
+    stroke: '#9b2226',
+    textColor: '#9b2226',
+    emblem: '⚔',
   },
-  none: {
-    rich: '#ece4d2',
-    standard: '#ece4d2',
-    barren: '#ede5d4',
-  },
+};
+
+const DEFAULT_RUIN_STYLE = {
+  fill: '#f4e6ff',
+  stroke: '#6b3b82',
+  textColor: '#6b3b82',
+  emblem: '✦',
 };
 
 const BEVEL_FILLS = {
@@ -61,9 +73,8 @@ function svgEl(tag, attrs = {}, textContent = null) {
   return el;
 }
 
-function getTerrainFill(resource, richness) {
-  const palette = RESOURCE_FILLS[resource] || RESOURCE_FILLS.none;
-  return palette[richness] || palette.standard;
+function getTerrainFill(resource) {
+  return RESOURCE_FILLS[resource] || RESOURCE_FILLS.none;
 }
 
 function getBevelFill(resource, isFog) {
@@ -124,7 +135,7 @@ function buildDefs() {
 }
 
 /**
- * Formats non-zero unit counts into a compact icon string (e.g. "🛡2" or "🛡1🏹1🐎1").
+ * Formats non-zero unit counts into a compact icon string (e.g. "🛡2" or "🛡1🏹1🐎1⚙1").
  */
 function formatUnitsBadge(units) {
   if (!units) return { text: '', partsCount: 0 };
@@ -132,6 +143,7 @@ function formatUnitsBadge(units) {
   if ((units.infantry || 0) > 0) parts.push(`🛡${units.infantry}`);
   if ((units.archers || 0) > 0) parts.push(`🏹${units.archers}`);
   if ((units.cavalry || 0) > 0) parts.push(`🐎${units.cavalry}`);
+  if ((units.siege || 0) > 0) parts.push(`⚙${units.siege}`);
   return { text: parts.join(''), partsCount: parts.length };
 }
 
@@ -275,13 +287,15 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   const {
     state,
     isOwned,
+    hasLiveVision,
     isStale,
     observedYear,
     ownerColor,
+    unitOwnerColor,
     movedThisYear,
   } = opts;
 
-  const fill = getTerrainFill(data.resource, data.richness);
+  const fill = getTerrainFill(data.resource);
   const stroke = isOwned
     ? ownerColor || '#4d3b2c'
     : ownerColor || '#8f7958';
@@ -313,6 +327,21 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     );
   }
 
+  // Neutral-occupied troops: dashed border in occupying House's color (unclaimed hex)
+  if (!data.ownerId && data.unitOwnerId && unitOwnerColor) {
+    group.appendChild(
+      svgEl('polygon', {
+        points: hexPolygonPoints(cx, cy, HEX_SIZE - 2.2),
+        fill: 'none',
+        stroke: unitOwnerColor,
+        'stroke-width': 2.2,
+        'stroke-dasharray': '5 3',
+        'stroke-linejoin': 'round',
+        'pointer-events': 'none',
+      })
+    );
+  }
+
   // Stale sepia overlay for aged intel snapshots
   if (isStale) {
     group.appendChild(
@@ -339,22 +368,61 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
         'font-family': 'Cinzel, Georgia, serif',
         'font-size': 9,
         'font-weight': 700,
-        fill: isOwned ? '#251c15' : '#574331',
-        opacity: isOwned ? 0.92 : 0.82,
+        fill: hasLiveVision ? '#251c15' : '#574331',
+        opacity: hasLiveVision ? 0.92 : 0.82,
         'pointer-events': 'none',
       },
       data.label
     )
   );
 
-  // Building icon (Capital / City / Outpost) at upper-left
-  if (data.building === 'capital' || data.building === 'city' || data.building === 'outpost') {
-    const icon =
-      data.building === 'capital'
-        ? '👑'
-        : data.building === 'city'
-        ? '🏰'
-        : '🏠';
+  // Building icon (Capital / Upgraded Capital City / City / Outpost) at upper-left
+  if (data.isCapital) {
+    if (data.building === 'city') {
+      // Gold-ringed crown for a Capital upgraded into a City
+      group.appendChild(
+        svgEl('circle', {
+          cx: cx - 19,
+          cy: cy - 14,
+          r: 9.2,
+          fill: '#f9e49e',
+          stroke: '#9c6615',
+          'stroke-width': 1.6,
+          'pointer-events': 'none',
+        })
+      );
+      group.appendChild(
+        svgEl(
+          'text',
+          {
+            x: cx - 19,
+            y: cy - 13.8,
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+            'font-size': 12.5,
+            'pointer-events': 'none',
+          },
+          '👑'
+        )
+      );
+    } else {
+      group.appendChild(
+        svgEl(
+          'text',
+          {
+            x: cx - 19,
+            y: cy - 14,
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+            'font-size': 14,
+            'pointer-events': 'none',
+          },
+          '👑'
+        )
+      );
+    }
+  } else if (data.building === 'city' || data.building === 'outpost') {
+    const icon = data.building === 'city' ? '🏰' : '🏠';
     group.appendChild(
       svgEl(
         'text',
@@ -363,7 +431,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
           y: cy - 14,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
-          'font-size': data.building === 'capital' ? 14 : data.building === 'city' ? 13 : 12,
+          'font-size': data.building === 'city' ? 13 : 12,
           'pointer-events': 'none',
         },
         icon
@@ -371,16 +439,17 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     );
   }
 
-  // Unclaimed Relic star at upper-right
+  // Distinct 3 Unclaimed Ruins at upper-right
   if (data.relic && !data.relic.claimed) {
+    const ruinStyle = RUIN_STYLES[data.relic.branchId] || DEFAULT_RUIN_STYLE;
     group.appendChild(
       svgEl('circle', {
         cx: cx + 19,
         cy: cy - 14,
-        r: 8.2,
-        fill: '#f4e6ff',
-        stroke: '#6b3b82',
-        'stroke-width': 1.25,
+        r: 8.6,
+        fill: ruinStyle.fill,
+        stroke: ruinStyle.stroke,
+        'stroke-width': 1.4,
         'pointer-events': 'none',
       })
     );
@@ -389,71 +458,39 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
         'text',
         {
           x: cx + 19,
-          y: cy - 13.5,
+          y: cy - 13.6,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
-          'font-size': 12,
+          'font-size': 10.5,
           'font-weight': 800,
-          fill: '#6b3b82',
+          fill: ruinStyle.textColor,
           'pointer-events': 'none',
         },
-        '✦'
+        ruinStyle.emblem
       )
     );
   }
 
-  // Center: clean resource icon(s) + crisp 2d6 roll token (NO "Rich" / "Std" / "Barren" text!)
+  // Center: single crisp resource icon + 2d6 roll token
   if (data.resource && data.resource !== 'none') {
     const iconChar = RESOURCE_ICONS[data.resource] || '';
     const hasDice = data.diceNumber !== null && data.diceNumber !== undefined;
     const iconX = hasDice ? cx - 13 : cx;
 
-    if (data.richness === 'rich') {
-      // Paired, slightly larger icon cluster to denote Rich terrain cleanly without text
-      group.appendChild(
-        svgEl(
-          'text',
-          {
-            x: iconX - 4.5,
-            y: cy - 2.5,
-            'text-anchor': 'middle',
-            'dominant-baseline': 'central',
-            'font-size': 15.5,
-            'pointer-events': 'none',
-          },
-          iconChar
-        )
-      );
-      group.appendChild(
-        svgEl(
-          'text',
-          {
-            x: iconX + 4.5,
-            y: cy + 2,
-            'text-anchor': 'middle',
-            'dominant-baseline': 'central',
-            'font-size': 15.5,
-            'pointer-events': 'none',
-          },
-          iconChar
-        )
-      );
-    } else {
-      group.appendChild(
-        svgEl(
-          'text',
-          {
-            x: iconX,
-            y: cy - 1,
-            'text-anchor': 'middle',
-            'dominant-baseline': 'central',
-            'font-size': 15.5,
-            'pointer-events': 'none',
-          },
-          iconChar
-        )
-      );
-    }
+    group.appendChild(
+      svgEl(
+        'text',
+        {
+          x: iconX,
+          y: cy - 1,
+          'text-anchor': 'middle',
+          'dominant-baseline': 'central',
+          'font-size': 16,
+          'pointer-events': 'none',
+        },
+        iconChar
+      )
+    );
 
     // 2d6 Roll number token
     if (hasDice) {
@@ -500,7 +537,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       );
     }
   } else {
-    // Barren / no-resource terrain: subtle rock dot only (no text label)
+    // Barren / no-resource terrain: subtle rock dot only (no roll token)
     group.appendChild(
       svgEl('circle', {
         cx,
@@ -513,13 +550,14 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     );
   }
 
-  // Units badge (compact bottom pill showing non-zero counts: 🛡2 or 🛡1🏹1🐎1)
+  // Units badge (compact bottom pill showing non-zero counts: 🛡2 or 🛡1🏹1🐎1⚙1)
   if (getTotalUnits(data.units) > 0) {
     const { text: unitText, partsCount } = formatUnitsBadge(data.units);
-    const badgeY = isOwned ? cy + 19 : cy + 14.5;
-    const badgeFill = ownerColor || '#3d2c20';
-    const badgeWidth = partsCount === 1 ? 28 : partsCount === 2 ? 46 : 60;
-    const fontSize = partsCount === 3 ? 8.2 : 9.2;
+    const badgeY = hasLiveVision ? cy + 19 : cy + 14.5;
+    const badgeFill = unitOwnerColor || ownerColor || '#3d2c20';
+    const badgeWidth =
+      partsCount === 1 ? 28 : partsCount === 2 ? 46 : partsCount === 3 ? 60 : 70;
+    const fontSize = partsCount >= 4 ? 7.4 : partsCount === 3 ? 8.2 : 9.2;
 
     const unitGroup = svgEl('g', {
       opacity: movedThisYear ? 0.5 : 1,
@@ -561,7 +599,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   }
 
   // Static Intel year pill at bottom-right (e.g. 1459)
-  if (!isOwned && observedYear !== null && observedYear !== undefined) {
+  if (!hasLiveVision && observedYear !== null && observedYear !== undefined) {
     const pillX = cx + 10;
     const pillY = cy + 27;
     const pillW = 26;
@@ -741,11 +779,13 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
     });
 
     for (const { tile, cx, cy } of positioned) {
-      const isOwned = Boolean(viewer && tile.ownerId === viewer.id);
+      const hasLiveVision = Boolean(
+        viewer && (tile.ownerId === viewer.id || tile.unitOwnerId === viewer.id)
+      );
       const intelCard =
-        !isOwned && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
-      const isFog = !isOwned && !intelCard;
-      const resource = isOwned
+        !hasLiveVision && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
+      const isFog = !hasLiveVision && !intelCard;
+      const resource = hasLiveVision
         ? tile.resource
         : intelCard
         ? intelCard.resource
@@ -799,17 +839,24 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
     });
 
     const isOwned = Boolean(viewer && tile.ownerId === viewer.id);
+    const hasLiveVision = Boolean(
+      viewer && (tile.ownerId === viewer.id || tile.unitOwnerId === viewer.id)
+    );
     const intelCard =
-      !isOwned && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
+      !hasLiveVision && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
 
-    if (isOwned) {
-      // Live vision: owned hex renders live tile state
+    if (hasLiveVision) {
+      // Live vision: owned or troop-occupied hex renders live tile state
+      const liveOwner = tile.ownerId ? getPlayerById(state, tile.ownerId) : null;
+      const liveUnitOwner = tile.unitOwnerId ? getPlayerById(state, tile.unitOwnerId) : null;
       renderRevealedDetails(group, cx, cy, tile, {
         state,
-        isOwned: true,
+        isOwned,
+        hasLiveVision: true,
         isStale: false,
         observedYear: state.year,
-        ownerColor: viewer.color,
+        ownerColor: liveOwner ? liveOwner.color : null,
+        unitOwnerColor: liveUnitOwner ? liveUnitOwner.color : null,
         movedThisYear: Boolean(tile.movedThisYear),
       });
     } else if (intelCard) {
@@ -817,14 +864,19 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
       const snapshotOwner = intelCard.ownerId
         ? getPlayerById(state, intelCard.ownerId)
         : null;
+      const snapshotUnitOwner = intelCard.unitOwnerId
+        ? getPlayerById(state, intelCard.unitOwnerId)
+        : null;
       const isStale = intelCard.observedYear < state.year;
 
       renderRevealedDetails(group, cx, cy, intelCard, {
         state,
         isOwned: false,
+        hasLiveVision: false,
         isStale,
         observedYear: intelCard.observedYear,
         ownerColor: snapshotOwner ? snapshotOwner.color : null,
+        unitOwnerColor: snapshotUnitOwner ? snapshotUnitOwner.color : null,
         movedThisYear: false,
       });
     } else {
