@@ -36,8 +36,16 @@ function buildWsUrl(baseUrl, roomCode) {
   }
 }
 
+const PRODUCTION_WS_URL = 'wss://game-1459.game-1459.workers.dev/ws';
+
 function getDefaultWsUrl() {
   const loc = typeof window !== 'undefined' ? window.location : globalThis.location;
+  if (loc && loc.hostname) {
+    const host = loc.hostname.toLowerCase();
+    if (host === 'kellensun.com' || host.endsWith('.kellensun.com') || host.endsWith('.github.io')) {
+      return PRODUCTION_WS_URL;
+    }
+  }
   if (loc && loc.host) {
     const protocol = loc.protocol === 'https:' ? 'wss://' : 'ws://';
     return `${protocol}${loc.host}/ws`;
