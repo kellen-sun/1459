@@ -38,6 +38,7 @@ import {
   buildEdgeWall,
   buildOutpost,
   canScoutHex,
+  cancelQueuedOrder,
   claimCapitalTithe,
   confirmCapitalRanks,
   createInitialState,
@@ -45,14 +46,21 @@ import {
   draftScoutHex,
   endPlayerTurn,
   getActivePlayer,
+  getLockedInProgress,
   getTotalUnits,
   getValidMarchTargets,
   hasLiveVision,
+  lockInYearOrders,
   marchArmy,
   merchantExchange,
   proposeTrade,
+  queueBombard,
+  queueBuildEdgeWall,
+  queueBuildOutpost,
+  queueMarch,
   recruitUnit,
   resolveSimultaneousCapitals,
+  resolveSimultaneousYear,
   respondToTrade,
   sendScoutBird,
   setLiveSpy,
@@ -825,6 +833,230 @@ test('Victory & Elimination: capturing enemy Capital eliminates that House and t
   assertEq(state.pendingTrades.length, 0, 'pending trades involving eliminated house cancelled');
   assertEq(state.phase, 'gameover', 'Last One Standing triggers gameover');
   assertEq(state.winnerId, p1.id, 'p1 declared winner');
+});
+
+// ---------------------------------------------------------------------------
+// 9. Simultaneous WEGO Planning & Resolution Tests (T-026A)
+// ---------------------------------------------------------------------------
+
+test('WEGO Queueing: order queueing reserves resources, replaces march/bombard from same hex, and cancelQueuedOrder refunds fully', () => {
+  const state = createPlayingState(2, [hexKey(-1, 0), hexKey(1, 0)]);
+  const p1 = state.players[0];
+  const p1CapId = hexKey(-1, 0);
+  const midId = hexKey(0, 0);
+  const altAdjId = hexKey(-1, 1);
+
+  p1.skills.construction = 1;
+  p1.resources = { food: 2, wood: 2, stone: 2 };
+  p1.intelCards[midId] = createIntelSnapshot(state.tiles[midId], state.year);
+
+  // Queue Wall (reserves 1 Stone)
+  const wallRes = queueBuildEdgeWall(state, p1.id, p1CapId, 0);
+  assertEq(wallRes.ok, true, 'queue wall ok');
+  assertEq(p1.resources.stone, 1, 'stone deducted immediately on queue');
+  assertEq(state.tiles[p1CapId].walls[0], false, 'wall not built until Phase A resolution');
+  assertEq(queueBuildEdgeWall(state, p1.id, p1CapId, 0).ok, false, 'duplicate wall order rejected');
+
+  // Queue Outpost (reserves 1 Food, 1 Wood)
+  const outRes = queueBuildOutpost(state, p1.id, midId);
+  assertEq(outRes.ok, true, 'queue outpost ok');
+  assertEq(p1.resources.food, 1, 'food deducted immediately on queue');
+  assertEq(p1.resources.wood, 1, 'wood deducted immediately on queue');
+  assertEq(state.tiles[midId].ownerId, null, 'outpost not built until Phase A resolution');
+  assertEq(queueBuildOutpost(state, p1.id, midId).ok, false, 'duplicate outpost order rejected');
+
+  // Queue March twice from same hex -> second replaces first
+  const march1 = queueMarch(state, p1.id, p1CapId, midId);
+  assertEq(march1.ok, true, 'queue first march ok');
+  const march2 = queueMarch(state, p1.id, p1CapId, altAdjId);
+  assertEq(march2.ok, true, 'queue replacement march ok');
+  const marchOrders = p1.queuedOrders.filter((o) => o.type === 'march');
+  assertEq(marchOrders.length, 1, 'only 1 march order from same hex');
+  assertEq(marchOrders[0].toHexId, altAdjId, 'march order replaced with new destination');
+
+  // Cancel Wall & Outpost -> full resource refund!
+  assertEq(cancelQueuedOrder(state, p1.id, wallRes.order.id).ok, true, 'cancel wall order');
+  assertEq(p1.resources.stone, 2, 'stone fully refunded');
+  assertEq(cancelQueuedOrder(state, p1.id, outRes.order.id).ok, true, 'cancel outpost order');
+  assertEq(p1.resources.food, 2, 'food fully refunded');
+  assertEq(p1.resources.wood, 2, 'wood fully refunded');
+  assertEq(p1.queuedOrders.length, 1, 'only march order remains');
+});
+
+test('WEGO Phase A vs Phase C: newly raised Stone Wall blocks enemy Infantry March and reveals wall on Intel Card', () => {
+  // P1 at (0, 0), P2 at (1, 0) — directly adjacent
+  const state = createPlayingState(2, [hexKey(0, 0), hexKey(1, 0)]);
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+  const p1CapId = hexKey(0, 0);
+  const p2CapId = hexKey(1, 0);
+  const p1Cap = state.tiles[p1CapId];
+  const p2Cap = state.tiles[p2CapId];
+
+  // Edge on P2's Capital facing P1 (0,0)
+  const dirP1ToP2 = getDirectionIndex(p1Cap, p2Cap);
+  const wallEdgeOnP2 = oppositeDirection(dirP1ToP2);
+
+  // P2 queues Stone Wall on that edge; P1 simultaneously queues Infantry March across it
+  p2.skills.construction = 1;
+  p2.resources.stone = 2;
+  assertEq(queueBuildEdgeWall(state, p2.id, p2CapId, wallEdgeOnP2).ok, true, 'p2 queues wall');
+  assertEq(queueMarch(state, p1.id, p1CapId, p2CapId).ok, true, 'p1 queues march into unwalled p2 capital');
+
+  const res = resolveSimultaneousYear(state);
+  assertEq(res.ok, true, 'year resolves cleanly');
+
+  // Wall completed in Phase A
+  assertEq(p2Cap.walls[wallEdgeOnP2], true, 'Stone Wall raised in Phase A');
+
+  // P1 Infantry bounced safely back to origin with 0 losses
+  assertEq(p1Cap.unitOwnerId, p1.id, 'p1 units stayed on origin hex');
+  assertEq(p1Cap.units.infantry, 2, 'p1 infantry bounced safely with 0 losses');
+  assertEq(p2Cap.ownerId, p2.id, 'p2 still owns capital');
+
+  // P1 received fresh Intel Card showing the newly built wall!
+  const intel = p1.intelCards[p2CapId];
+  assert(Boolean(intel), 'p1 received Intel Card for blocked target');
+  assertEq(intel.walls[wallEdgeOnP2], true, 'Intel Card reveals the newly raised wall');
+});
+
+test('WEGO Phase A: Contested Neutral Outpost bounces both Houses and refunds 1 Food + 1 Wood to each', () => {
+  const state = createPlayingState(2, [hexKey(-1, 0), hexKey(1, 0)]);
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+  const midId = hexKey(0, 0);
+  const midTile = state.tiles[midId];
+  midTile.resource = 'wood';
+  midTile.diceNumber = 6;
+
+  // Give both Houses Intel Cards for (0,0) and exact 1 Food + 1 Wood
+  p1.intelCards[midId] = createIntelSnapshot(midTile, state.year);
+  p2.intelCards[midId] = createIntelSnapshot(midTile, state.year);
+  p1.resources = { food: 1, wood: 1, stone: 0 };
+  p2.resources = { food: 1, wood: 1, stone: 0 };
+
+  assertEq(queueBuildOutpost(state, p1.id, midId).ok, true, 'p1 queues contested outpost');
+  assertEq(queueBuildOutpost(state, p2.id, midId).ok, true, 'p2 queues contested outpost');
+  assertEq(p1.resources.food, 0, 'p1 food reserved');
+  assertEq(p2.resources.food, 0, 'p2 food reserved');
+
+  // Mock year roll to 2 (does not match Capital diceNumber 7) so harvest doesn't alter resources
+  withMockedRandom([0.0, 0.0], () => {
+    const res = resolveSimultaneousYear(state);
+    assertEq(res.ok, true, 'resolveSimultaneousYear ok');
+  });
+
+  assertEq(midTile.ownerId, null, 'contested hex remains neutral');
+  assertEq(midTile.building, null, 'no outpost built on contested hex');
+  assertEq(p1.resources.food, 1, 'p1 food refunded');
+  assertEq(p1.resources.wood, 1, 'p1 wood refunded');
+  assertEq(p2.resources.food, 1, 'p2 food refunded');
+  assertEq(p2.resources.wood, 1, 'p2 wood refunded');
+});
+
+test('WEGO Phase C: Head-On Crossing (A <-> B) intercepts on border and winner advances into loser hex', () => {
+  // P1 at (-2,0) with garrison on (-1,0); P2 at (2,0) with garrison on (0,0) -> adjacent neutral hexes (-1,0) and (0,0)
+  const state = createPlayingState(2, [hexKey(-2, 0), hexKey(2, 0)]);
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+  const hexA = hexKey(-1, 0);
+  const hexB = hexKey(0, 0);
+
+  state.tiles[hexA].unitOwnerId = p1.id;
+  state.tiles[hexA].units = { infantry: 3, archers: 0, cavalry: 0, siege: 0 };
+  state.tiles[hexB].unitOwnerId = p2.id;
+  state.tiles[hexB].units = { infantry: 2, archers: 0, cavalry: 0, siege: 0 };
+
+  assertEq(queueMarch(state, p1.id, hexA, hexB).ok, true, 'p1 queues A -> B');
+  assertEq(queueMarch(state, p2.id, hexB, hexA).ok, true, 'p2 queues B -> A');
+
+  // Mock rolls: p1 rolls 6+6=12 (+3 = 15), p2 rolls 1+1=2 (+2 = 4), then year roll 1+1=2
+  withMockedRandom([0.99, 0.99, 0.0, 0.0, 0.0, 0.0], () => {
+    const res = resolveSimultaneousYear(state);
+    assertEq(res.ok, true, 'resolveSimultaneousYear ok');
+  });
+
+  // P1 won decisively (margin 11 >= 4 -> 0 losses) and advanced into hexB; hexA is now empty
+  assertEq(state.tiles[hexB].unitOwnerId, p1.id, 'winner p1 advanced into hexB');
+  assertEq(state.tiles[hexB].units.infantry, 3, 'winner p1 survived with 3 infantry');
+  assertEq(state.tiles[hexA].unitOwnerId, null, 'origin hexA vacated by winner');
+  assert(
+    state.log.some((entry) => entry.text.includes('Head-on border battle')),
+    'battle log recorded head-on border battle'
+  );
+});
+
+test('WEGO Phase C: Shared Destination (A -> C <- B) triggers converging clash and winner occupies C', () => {
+  // P1 at (-1, 0) and P2 at (1, 0) both march into neutral (0, 0)
+  const state = createPlayingState(2, [hexKey(-1, 0), hexKey(1, 0)]);
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+  const hexA = hexKey(-1, 0);
+  const hexB = hexKey(1, 0);
+  const hexC = hexKey(0, 0);
+  state.tiles[hexA].units = { infantry: 3, archers: 0, cavalry: 0, siege: 0 };
+  state.tiles[hexB].units = { infantry: 2, archers: 0, cavalry: 0, siege: 0 };
+
+  assertEq(queueMarch(state, p1.id, hexA, hexC).ok, true, 'p1 queues A -> C');
+  assertEq(queueMarch(state, p2.id, hexB, hexC).ok, true, 'p2 queues B -> C');
+
+  // Mock rolls: p1 rolls 6+6=12 (+3=15), p2 rolls 1+1=2 (+2=4), then year roll 1+1=2
+  withMockedRandom([0.99, 0.99, 0.0, 0.0, 0.0, 0.0], () => {
+    const res = resolveSimultaneousYear(state);
+    assertEq(res.ok, true, 'resolveSimultaneousYear ok');
+  });
+
+  // P1 won the clash and occupies neutral C (without auto-claiming ownerId); P2 bounced back to hexB with losses
+  assertEq(state.tiles[hexC].unitOwnerId, p1.id, 'winner p1 occupies C');
+  assertEq(state.tiles[hexC].units.infantry, 3, 'winner p1 occupies C with surviving troops');
+  assertEq(state.tiles[hexC].ownerId, null, 'neutral C not auto-claimed');
+  assertEq(state.tiles[hexB].unitOwnerId, p2.id, 'loser p2 bounced back to origin B');
+  assert(state.tiles[hexB].units.infantry < 2, 'loser p2 suffered clash losses');
+  assert(Boolean(p2.intelCards[hexC]), 'loser p2 received updated Intel Card for C');
+  assertEq(p2.intelCards[hexC].unitOwnerId, p1.id, 'p2 Intel Card shows p1 occupying C');
+});
+
+test('WEGO Lock-In Cycle: lockInYearOrders advances through surviving Houses, resolves Year on final lock-in, and resets queues', () => {
+  const state = createPlayingState(3, [hexKey(-2, 0), hexKey(2, 0), hexKey(0, 2)]);
+  const [p1, p2, p3] = state.players;
+  const startYear = state.year;
+
+  // Queue a march for p1 to confirm queues clear on resolution
+  assertEq(queueMarch(state, p1.id, hexKey(-2, 0), hexKey(-1, 0)).ok, true, 'p1 queues march');
+
+  assertEq(getLockedInProgress(state).lockedCount, 0, '0 locked initially');
+  assertEq(getLockedInProgress(state).totalSurvivors, 3, '3 survivors');
+
+  // P1 locks in -> advances to P2, does not resolve yet
+  const r1 = lockInYearOrders(state, p1.id);
+  assertEq(r1.ok, true, 'p1 lock-in ok');
+  assertEq(r1.resolvedYear, false, 'year not resolved after p1');
+  assertEq(p1.lockedInYear, true, 'p1 marked locked');
+  assertEq(state.activePlayerIndex, 1, 'advanced to p2');
+  assertEq(state.awaitingHandoff, true, 'privacy handoff set');
+  assertEq(getLockedInProgress(state).lockedCount, 1, '1 locked after p1');
+
+  // P2 locks in -> advances to P3, does not resolve yet
+  const r2 = lockInYearOrders(state, p2.id);
+  assertEq(r2.ok, true, 'p2 lock-in ok');
+  assertEq(r2.resolvedYear, false, 'year not resolved after p2');
+  assertEq(state.activePlayerIndex, 2, 'advanced to p3');
+  assertEq(getLockedInProgress(state).lockedCount, 2, '2 locked after p2');
+
+  // P3 (final House) locks in -> resolves simultaneous Year, increments year, resets queues & locks
+  const r3 = lockInYearOrders(state, p3.id);
+  assertEq(r3.ok, true, 'p3 lock-in ok');
+  assertEq(r3.resolvedYear, true, 'year resolved on final House lock-in');
+  assertEq(state.year, startYear + 1, 'state.year incremented');
+  assertEq(state.activePlayerIndex, 0, 'activePlayerIndex reset to first surviving House');
+  assertEq(state.awaitingHandoff, true, 'privacy handoff set for new year');
+  assertEq(state.tiles[hexKey(-1, 0)].unitOwnerId, p1.id, 'p1 queued march executed during resolution');
+
+  for (const p of state.players) {
+    assertEq(p.queuedOrders.length, 0, `${p.id} queuedOrders reset`);
+    assertEq(p.lockedInYear, false, `${p.id} lockedInYear reset`);
+  }
+  assertEq(getLockedInProgress(state).lockedCount, 0, '0 locked at start of new year');
 });
 
 // ---------------------------------------------------------------------------
