@@ -212,7 +212,7 @@
 ## Completed & Future Backlog
 
 * **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
-* **T-028 — UI Copy, SVG Dice Pips & Top-Bar Clarity Pass:**
+* **T-028 — UI Copy, SVG Dice Pips & Top-Bar Clarity Pass (`DONE` — 2 commits, merged into `main`, 22/22 tests passing):**
   * Render actual **SVG dice faces with dot pips** (1–6) in the top-left instead of plain digits.
   * Rename ambiguous top-bar buttons to crystal-clear labels with hover tooltips: `Expand` → `Build Outpost`, `Trade Ledger` → `Trade`, `Curtain: On/Off` → `Pass-Screen: On/Off` (explaining hotseat privacy screen on turn hand-off), `Scout (On-Foot)` → `Scout`.
   * Keep *"Anno Domini 1459"*, while trimming fluffier frontier prose across `gameEngine.js`, `main.js`, and modals for crisp, scannable copy.
