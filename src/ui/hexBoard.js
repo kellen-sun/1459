@@ -460,10 +460,14 @@ function renderRevealedDetails(group, pos, data, opts) {
   } = opts;
 
   const fill = getTerrainFill(data.resource);
+  const isStaleStaticOwner = !hasLiveVision && isStale && Boolean(ownerColor);
   const stroke = isOwned
     ? ownerColor || '#4d3b2c'
+    : isStaleStaticOwner
+    ? '#8f7958'
     : ownerColor || '#8f7958';
-  const strokeWidth = (isOwned ? 2.6 : ownerColor ? 2.0 : 1.25) * scale;
+  const strokeWidth =
+    (isOwned ? 2.6 : !isStaleStaticOwner && ownerColor ? 2.5 : 1.25) * scale;
 
   // Base hex polygon
   group.appendChild(
@@ -477,22 +481,38 @@ function renderRevealedDetails(group, pos, data, opts) {
     })
   );
 
-  // Subtle owner tint ring for owned hexes
-  if (isOwned && ownerColor) {
-    group.appendChild(
-      svgEl('polygon', {
-        points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 2.6, isAngled),
-        fill: 'none',
-        stroke: ownerColor,
-        'stroke-width': (1.1 * scale).toFixed(2),
-        opacity: 0.45,
-        'pointer-events': 'none',
-      })
-    );
+  // Owner border & tint ring (solid for live/fresh observed House territory; subtly dashed for stale static intel)
+  if (ownerColor) {
+    if (isStaleStaticOwner) {
+      group.appendChild(
+        svgEl('polygon', {
+          points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 1.8, isAngled),
+          fill: 'none',
+          stroke: ownerColor,
+          'stroke-width': (2.3 * scale).toFixed(2),
+          'stroke-dasharray': `${(6 * scale).toFixed(2)} ${(3 * scale).toFixed(2)}`,
+          'stroke-linejoin': 'round',
+          opacity: 0.88,
+          'pointer-events': 'none',
+        })
+      );
+    } else {
+      group.appendChild(
+        svgEl('polygon', {
+          points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 2.6, isAngled),
+          fill: 'none',
+          stroke: ownerColor,
+          'stroke-width': (1.1 * scale).toFixed(2),
+          opacity: isOwned ? 0.45 : 0.55,
+          'pointer-events': 'none',
+        })
+      );
+    }
   }
 
-  // Neutral-occupied troops: dashed border in occupying House's color (unclaimed hex)
-  if (!data.ownerId && data.unitOwnerId && unitOwnerColor) {
+  // Neutral-occupied troops: dashed border in occupying House's color (unclaimed hex with observed units)
+  const hasUnits = getTotalUnits(data.units) > 0;
+  if (!data.ownerId && data.unitOwnerId && unitOwnerColor && hasUnits) {
     group.appendChild(
       svgEl('polygon', {
         points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 2.2, isAngled),
@@ -501,6 +521,7 @@ function renderRevealedDetails(group, pos, data, opts) {
         'stroke-width': (2.2 * scale).toFixed(2),
         'stroke-dasharray': `${(5 * scale).toFixed(2)} ${(3 * scale).toFixed(2)}`,
         'stroke-linejoin': 'round',
+        opacity: isStale ? 0.82 : 1,
         'pointer-events': 'none',
       })
     );
@@ -726,7 +747,6 @@ function renderRevealedDetails(group, pos, data, opts) {
   }
 
   // Units badge (compact bottom pill showing non-zero counts: 🛡2 or 🛡1🏹1🐎1⚙1)
-  const hasUnits = getTotalUnits(data.units) > 0;
   if (hasUnits) {
     const { text: unitText, partsCount } = formatUnitsBadge(data.units);
     const badgeY = isAngled ? 14 : 18;
