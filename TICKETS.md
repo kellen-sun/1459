@@ -193,10 +193,25 @@
 
 ---
 
+## Wave 8 — Simultaneous WEGO & True Perspective 2.5D
+
+### T-026A — WEGO Engine & Simultaneous Phase A/B/C Resolver (`IN PROGRESS`)
+* **Owner Files:** `src/engine/gameEngine.js`, `tests/engine.test.js`
+* **Scope:** Order queue/cancel/refund (`queueBuildEdgeWall`, `queueBuildOutpost`, `queueBombard`, `queueMarch`, `cancelQueuedOrder`), `lockInYearOrders`, deterministic `resolveSimultaneousYear` (Phase A Construction/Walls/Contested Outpost bounce → Phase B Archer Bombardments → Phase C Simultaneous Marches, Wall Blocks, Head-On Crossings, Shared Destinations), and full WEGO unit tests.
+
+### T-026B — WEGO Board Order Arrows & Lock-In Year Controller
+* **Owner Files:** `src/ui/hexBoard.js`, `src/main.js`
+* **Scope:** Render active player's queued March arrows, Archer Bombard arrows, Outpost previews, and Wall Edge previews on the board; replace End Turn with `"Lock In Year YYYY (X/N)"` and a Queued Orders list with one-click Cancel/Refund.
+
+### T-027 — True 1-Point Perspective Projection in 2.5D Vector SVG
+* **Owner File:** `src/ui/hexBoard.js`
+* **Scope:** Replace orthographic isometric squash (`y * 0.64`) with true **1-point perspective camera math** (`scale = cameraDist / (cameraDist - y * sin(tilt))`) directly in SVG coordinates so distant top rows (`A–C`) naturally taper smaller and closer bottom rows (`G–I`) expand larger like a real physical war table — while staying 100% razor-sharp native vector with zero CSS 3D blur.
+
+---
+
 ## Completed & Future Backlog
 
 * **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
-* **T-026 — Simultaneous WEGO Year Loop (Needs Design Fleshing-Out):** Upgrade from sequential turns to simultaneous order queuing (`Phase A: Economy/Construction/Walls` → `Phase B: Archer Bombardment` → `Phase C: Simultaneous Marches & Head-On/Shared-Destination Combat`), including queued order arrows UI, Lock-In flow, trade timing, and edge-case conflict rules.
 * **T-014 — Online Multiplayer Backend & Client/Server/Shared Split:** Restructure into `shared/engine/`, `client/`, and `server/` (e.g., Cloudflare Workers / Durable Objects or Node `ws`) with room codes and cheat-proof server-enforced Fog of War (`getPlayerView`).
 * **T-022 — Engine Domain Modularization:** Split `src/engine/gameEngine.js` into focused domain modules (`draft.js`, `economy.js`, `combat.js`, `trade.js`, `vision.js`) so multiple engine sub-agents can work in parallel cleanly.
 * **T-023 — TypeScript Migration (Post-Rule-Stabilization):** Migrate `shared/engine/`, `client/`, and `server/` to TypeScript for end-to-end compile-time type safety once gameplay rules settle.
