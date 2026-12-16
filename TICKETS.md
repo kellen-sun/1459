@@ -193,17 +193,17 @@
 
 ---
 
-## Wave 8 — Simultaneous WEGO & True Perspective 2.5D
+## Wave 8 — Simultaneous WEGO & True Perspective 2.5D (`DONE` — all 3 merged into `main`)
 
-### T-026A — WEGO Engine & Simultaneous Phase A/B/C Resolver (`IN PROGRESS`)
+### T-026A — WEGO Engine & Simultaneous Phase A/B/C Resolver (`DONE` — 3 commits, merged `d61c0fb`, 22/22 tests passing)
 * **Owner Files:** `src/engine/gameEngine.js`, `tests/engine.test.js`
 * **Scope:** Order queue/cancel/refund (`queueBuildEdgeWall`, `queueBuildOutpost`, `queueBombard`, `queueMarch`, `cancelQueuedOrder`), `lockInYearOrders`, deterministic `resolveSimultaneousYear` (Phase A Construction/Walls/Contested Outpost bounce → Phase B Archer Bombardments → Phase C Simultaneous Marches, Wall Blocks, Head-On Crossings, Shared Destinations), and full WEGO unit tests.
 
-### T-026B — WEGO Board Order Arrows & Lock-In Year Controller
-* **Owner Files:** `src/ui/hexBoard.js`, `src/main.js`
-* **Scope:** Render active player's queued March arrows, Archer Bombard arrows, Outpost previews, and Wall Edge previews on the board; replace End Turn with `"Lock In Year YYYY (X/N)"` and a Queued Orders list with one-click Cancel/Refund.
+### T-026B — WEGO Board Order Arrows & Lock-In Year Controller (`DONE` — 2 commits, merged into `main`)
+* **Owner Files:** `src/main.js`, `src/engine/gameEngine.js`, `tests/engine.test.js`
+* **Scope:** Replace End Turn with `"Lock In Year YYYY (X/N)"` and a Queued Orders list with one-click Cancel/Refund; start Capitals with 0 troops; clarify legend to `Outpost (1 yield)` / `City (2 yield)`.
 
-### T-027 — True 1-Point Perspective Projection in 2.5D Vector SVG
+### T-027 — True 1-Point Perspective Projection in 2.5D Vector SVG (`DONE` — 2 commits, merged into `main`)
 * **Owner File:** `src/ui/hexBoard.js`
 * **Scope:** Replace orthographic isometric squash (`y * 0.64`) with true **1-point perspective camera math** (`scale = cameraDist / (cameraDist - y * sin(tilt))`) directly in SVG coordinates so distant top rows (`A–C`) naturally taper smaller and closer bottom rows (`G–I`) expand larger like a real physical war table — while staying 100% razor-sharp native vector with zero CSS 3D blur.
 
