@@ -305,7 +305,7 @@
   * Render actual **SVG dice faces with dot pips** (1–6) in the top-left instead of plain digits.
   * Rename ambiguous top-bar buttons to crystal-clear labels with hover tooltips: `Expand` → `Build Outpost`, `Trade Ledger` → `Trade`, `Curtain: On/Off` → `Pass-Screen: On/Off` (explaining hotseat privacy screen on turn hand-off), `Scout (On-Foot)` → `Scout`.
   * Keep *"Anno Domini 1459"*, while trimming fluffier frontier prose across `gameEngine.js`, `main.js`, and modals for crisp, scannable copy.
-* **T-022 — Engine Domain Modularization:** Split `src/engine/gameEngine.js` into focused domain modules (`draft.js`, `economy.js`, `combat.js`, `trade.js`, `vision.js`) so multiple engine sub-agents can work in parallel cleanly.
+* **T-022 — Engine Domain Modularization (`DONE` — 6 commits, merged into `main`, 30/30 engine+protocol tests passing):** Split `src/engine/gameEngine.js` into focused acyclic domain modules (`state.js`, `vision.js`, `draft.js`, `economy.js`, `combat.js`, `trade.js`, `wego.js`) with `gameEngine.js` as a 73-line backward-compatible barrel re-export.
 * **T-023 — Zero-Build TypeScript Checking (`tsconfig.json` `checkJs: true` + `types.d.ts`):** Add `typescript` devDependency, `tsconfig.json` (`checkJs: true`, `noEmit: true`), `src/engine/types.d.ts` core domain interfaces, JSDoc type annotations across `src/engine/`, and `npm run typecheck` (`tsc --noEmit`) — full TypeScript compile-time safety with zero browser build step!
 * **T-015 — Competitive Elo Rating & Achievements:** Persistent match history, Elo calculation, and milestone achievements.
 * **T-016 — Optional AI Bots:** Add bots only after the multiplayer gameplay loop is tuned and fun.
