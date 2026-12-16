@@ -294,6 +294,18 @@ test('skillTree.js: 3x3 symmetric branches (depths 3, 3, 3) and helper functions
 // 4. Turn 0 Ranked Simultaneous Blind Pick Draft Tests
 // ---------------------------------------------------------------------------
 
+test('createInitialState: every House starts with zero resources (0 Food, 0 Wood, 0 Stone)', () => {
+  for (const playerCount of [2, 3, 4]) {
+    const state = createInitialState(playerCount);
+    assertEq(state.players.length, playerCount, `player count ${playerCount}`);
+    for (const player of state.players) {
+      assertEq(player.resources.food, 0, `${player.id} (${playerCount}P) starts with 0 food`);
+      assertEq(player.resources.wood, 0, `${player.id} (${playerCount}P) starts with 0 wood`);
+      assertEq(player.resources.stone, 0, `${player.id} (${playerCount}P) starts with 0 stone`);
+    }
+  }
+});
+
 test('Turn 0 Draft: scouting 5 hexes, ranking top 3, and validation guards', () => {
   const state = createInitialState(2);
   assertEq(state.phase, 'draft_scout', 'initial phase');
@@ -786,6 +798,8 @@ test('Victory & Elimination: capturing enemy Capital eliminates that House and t
   state.tiles[p2OutpostId].building = 'outpost';
   state.tiles[p2OutpostId].unitOwnerId = p2.id;
   state.tiles[p2OutpostId].units.infantry = 1;
+  p1.resources.food = 1;
+  p2.resources.wood = 1;
   proposeTrade(state, {
     fromPlayerId: p1.id,
     toPlayerId: p2.id,
