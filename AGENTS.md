@@ -23,6 +23,7 @@ This repository uses a **PM + Concurrent Sub-Agent** workflow. Both the primary 
   * `GAME_SPEC.md` (rules, economy, combat, units, skill tree, draft)
   * `ARCHITECTURE.md` (tech stack, module boundaries, data structures, fog-of-war contracts)
   * `TICKETS.md` (ticket backlog, waves, acceptance criteria, status)
+* **Separate Commit for `AGENTS.md`:** Whenever the user expresses a new workflow, agent-behavior, or process preference that belongs in `AGENTS.md`, update `AGENTS.md` and commit it as its **own standalone commit** (`chore(agents): ...`).
 * Commit documentation updates before launching implementation worktrees.
 
 ---
