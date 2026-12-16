@@ -7,14 +7,26 @@ export const MAP_RADIUS = 4;
 
 const ROW_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
 
-const AXIAL_DIRS = [
-  { q: 1, r: 0 },
-  { q: 1, r: -1 },
-  { q: 0, r: -1 },
-  { q: -1, r: 0 },
-  { q: -1, r: 1 },
-  { q: 0, r: 1 },
+export const AXIAL_DIRS = [
+  { q: 1, r: 0, name: 'E' },
+  { q: 1, r: -1, name: 'NE' },
+  { q: 0, r: -1, name: 'NW' },
+  { q: -1, r: 0, name: 'W' },
+  { q: -1, r: 1, name: 'SW' },
+  { q: 0, r: 1, name: 'SE' },
 ];
+
+export function getDirectionIndex(fromTile, toTile) {
+  if (!fromTile || !toTile) return -1;
+  const dq = toTile.q - fromTile.q;
+  const dr = toTile.r - fromTile.r;
+  return AXIAL_DIRS.findIndex((d) => d.q === dq && d.r === dr);
+}
+
+export function oppositeDirection(dirIdx) {
+  if (dirIdx < 0 || dirIdx > 5) return -1;
+  return (dirIdx + 3) % 6;
+}
 
 export function hexKey(q, r) {
   return `${q},${r}`;
@@ -71,4 +83,57 @@ export function hexPolygonPoints(cx, cy, size) {
     pts.push(`${(cx + size * Math.cos(angle)).toFixed(2)},${(cy + size * Math.sin(angle)).toFixed(2)}`);
   }
   return pts.join(' ');
+}
+
+/**
+ * Returns the exact SVG edge segment { x1, y1, x2, y2 } on a pointy-top hex
+ * facing neighbor direction dirIdx (0=E, 1=NE, 2=NW, 3=W, 4=SW, 5=SE).
+ * Pointy-top vertices i=0..5 sit at angles (60*i - 30) degrees:
+ *   0:-30°(NE-right), 1:30°(SE-right), 2:90°(bottom),
+ *   3:150°(SW-left), 4:210°(NW-left), 5:270°(top).
+ */
+export function hexEdgeSegment(cx, cy, size, dirIdx) {
+  const v1 = (6 - dirIdx) % 6;
+  const v2 = (v1 + 1) % 6;
+  const a1 = (Math.PI / 180) * (60 * v1 - 30);
+  const a2 = (Math.PI / 180) * (60 * v2 - 30);
+  return {
+    x1: Number((cx + size * Math.cos(a1)).toFixed(2)),
+    y1: Number((cy + size * Math.sin(a1)).toFixed(2)),
+    x2: Number((cx + size * Math.cos(a2)).toFixed(2)),
+    y2: Number((cy + size * Math.sin(a2)).toFixed(2)),
+  };
+}
+
+/**
+ * BFS up to maxSteps from startHexId.
+ * Intermediate hexes (steps > 0) must satisfy canPassFn(tile) to continue expanding through them.
+ * Returns array of reachable hexIds (excluding startHexId).
+ */
+export function getReachableHexIds(startHexId, maxSteps, tilesById, canPassFn = () => true) {
+  const startTile = tilesById[startHexId];
+  if (!startTile || maxSteps <= 0) return [];
+
+  const visited = new Set([startHexId]);
+  const reachable = [];
+  const queue = [{ id: startHexId, steps: 0 }];
+
+  while (queue.length > 0) {
+    const { id, steps } = queue.shift();
+    if (steps >= maxSteps) continue;
+
+    const tile = tilesById[id];
+    if (steps > 0 && !canPassFn(tile)) continue;
+
+    const neighbors = getNeighborIds(tile.q, tile.r, tilesById);
+    for (const nid of neighbors) {
+      if (!visited.has(nid)) {
+        visited.add(nid);
+        reachable.push(nid);
+        queue.push({ id: nid, steps: steps + 1 });
+      }
+    }
+  }
+
+  return reachable;
 }
