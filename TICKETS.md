@@ -209,35 +209,33 @@
 
 ---
 
-## Wave 9 — Online Multiplayer & Skill Tree Polish (High-Concurrency Split)
+## Wave 9 — Online Multiplayer & Skill Tree Polish (`DONE` — all 6 merged into `main`, 34/34 tests passing)
 
-> **Parallel Strategy:** Wave 9A runs **4 concurrent sub-agents** on 4 isolated git worktrees (`T-014A`, `T-014B`, `T-014C`, `T-029`) with **zero file overlap** against the shared protocol contract in `ARCHITECTURE.md` Section 4. Wave 9B wires the dual-mode Lobby & Controller (`T-014D`) and verifies multi-client WebSocket play (`T-014E`).
+### Wave 9A — 4 Concurrent Worktrees (`DONE`)
 
-### Wave 9A — 4 Concurrent Worktrees (Zero File Overlap)
-
-#### T-014A — Fog-of-War View Filter & Uniform Action Dispatcher
+#### T-014A — Fog-of-War View Filter & Uniform Action Dispatcher (`DONE` — 3 commits, merged into `main`, 6/6 tests passing)
 * **Owner Files:** `src/engine/protocol.js`, `tests/protocol.test.js`
 * **Scope:** Implement `getPlayerView(state, playerId)` (strict cheat-proof Fog-of-War sanitization) and `applyAction(state, playerId, action)` covering all Draft, Economy, Scouting, WEGO Queue, Trade, and Lock-In commands, plus unit tests verifying zero secret leaks.
 
-#### T-014B — Authoritative Node.js WebSocket Room Server
+#### T-014B — Authoritative Node.js WebSocket Room Server (`DONE` — 3 commits, merged into `main`)
 * **Owner Files:** `package.json`, `server/roomManager.js`, `server/server.js`
 * **Scope:** Single-dependency (`ws`) Node server serving static files (`index.html`, `src/`) + `/ws` rooms with 4-letter codes, seat claiming, reconnect session tokens, and per-player `getPlayerView` broadcasts (ready for `localhost` multi-tab testing and Render/Railway/Fly.io deploy).
 
-#### T-014C — Browser WebSocket Client Adapter
+#### T-014C — Browser WebSocket Client Adapter (`DONE` — `2c9c9c4`, merged into `main`)
 * **Owner Files:** `src/net/client.js`
 * **Scope:** Clean WebSocket client (`createOnlineClient`) handling `createRoom`, `joinRoom`, `startMatch`, `sendAction`, connection status, and `sessionStorage` reconnect tokens.
 
-#### T-029 — Skill Tree Modal Polish (Remove Redundant Depth Pill)
+#### T-029 — Skill Tree Modal Polish (Remove Redundant Depth Pill) (`DONE` — `e970b01`, merged into `main`)
 * **Owner Files:** `src/ui/skillTreeModal.js`
 * **Scope:** Remove the unnecessary `"Depth 3"` pill from branch headers in `skillTreeModal.js`.
 
-### Wave 9B — Integration & Multi-Client Verification (After Wave 9A Merges)
+### Wave 9B — Integration & Multi-Client Verification (`DONE`)
 
-#### T-014D — Online Room Lobby & Dual-Mode App Controller
+#### T-014D — Online Room Lobby & Dual-Mode App Controller (`DONE` — 2 commits, merged into `main`)
 * **Owner Files:** `src/main.js`, `src/ui/styles.css`
 * **Scope:** Add **Local Hotseat** vs. **Online Room (Create / Join 4-letter code)** in the Lobby, waiting room roster + Start Match button, simultaneous online Turn 0 Draft support, and routing actions through `applyAction` (local) or `onlineClient.sendAction` (online).
 
-#### T-014E — Automated Multi-Client WebSocket Verification
+#### T-014E — Automated Multi-Client WebSocket Verification (`DONE` — `e061460`, merged into `main`, 6/6 live WS tests passing)
 * **Owner Files:** `tests/multiplayer.test.js`
 * **Scope:** Spin up `server/server.js` with 2 WebSocket clients, run Create/Join/Start → Turn 0 Draft → verify zero Fog-of-War leaks over the wire → simultaneous WEGO order lock-in → Year `1459 → 1460` resolution.
 
