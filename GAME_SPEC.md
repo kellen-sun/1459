@@ -44,7 +44,7 @@
 
 ## 4. The Year Loop, Settlements & Economy (1459, 1460, ...)
 
-* **Starting Resources (`0 Food, 0 Wood, 0 Stone`):** Every House begins Year 1459 with **zero stockpiled resources** (target for `T-025`). The opening economy is driven cleanly by the **Annual Capital Tithe (+1 of choice)**, **`2d6` harvests**, and **truthful trading**.
+* **Starting State (`0 Food, 0 Wood, 0 Stone`, `0 Troops`):** Every House begins Year 1459 with **zero stockpiled resources** and **zero starting troops** at their Capital (you must recruit your own Infantry; your Capital still has intrinsic `+2` Capital defense). On-Foot Scouting (`1 Food`, adjacent hexes) is a separate scouting action, distinct from recruiting Melee Infantry (`2 Food`).
 
 Each round represents **1 Year** (evolving from sequential turns to **Simultaneous WEGO Years** in `T-026`):
 1. **Year Roll & Harvest (`2d6`):** Two six-sided dice are rolled and announced to all players.
