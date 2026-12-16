@@ -89,10 +89,11 @@ export function generateMap() {
       baseYield, // 0, 1, or 2
       relic: null, // { branchId, name, claimed: false }
       ownerId: null,
-      building: null, // 'capital' | 'city' | null
-      hasWall: false,
-      army: 0,
-      armyMovedThisYear: false,
+      building: null, // null | 'outpost' | 'city' | 'capital'
+      walls: [false, false, false, false, false, false],
+      units: { infantry: 0, archers: 0, cavalry: 0 },
+      movedThisYear: false,
+      bombardedThisYear: false,
     };
   }
 
