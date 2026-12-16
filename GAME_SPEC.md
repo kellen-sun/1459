@@ -44,14 +44,25 @@
 
 ## 4. The Year Loop, Settlements & Economy (1459, 1460, ...)
 
-Each round represents **1 Year**:
-1. **Year Roll (`2d6`):** Two six-sided dice are rolled and announced to all players.
-2. **Resource Harvest:**
+* **Starting Resources (`0 Food, 0 Wood, 0 Stone`):** Every House begins Year 1459 with **zero stockpiled resources** (target for `T-025`). The opening economy is driven cleanly by the **Annual Capital Tithe (+1 of choice)**, **`2d6` harvests**, and **truthful trading**.
+
+Each round represents **1 Year** (evolving from sequential turns to **Simultaneous WEGO Years** in `T-025`):
+1. **Year Roll & Harvest (`2d6`):** Two six-sided dice are rolled and announced to all players.
    * **Outposts** (and starting **Capitals**, which begin at Outpost level) produce **+1** of their hex's resource when the Year Roll matches their dice number.
    * **Cities** (upgraded Outposts and upgraded **Capitals**) produce **+2** when the Year Roll matches their dice number.
    * Neutral hexes occupied only by marching troops do **NOT** harvest until an Outpost is built there.
-3. **Annual Capital Tithe (Choose 1 Resource Each Year):**
-   * Every Year, each House chooses **+1 Food, Wood, or Stone** from their Capital so nobody is ever soft-locked on Turn 1.
+2. **Annual Capital Tithe (Choose 1 Resource Each Year):**
+   * Every Year, each House asynchronously chooses **+1 Food, Wood, or Stone** from their Capital so nobody is ever soft-locked on Turn 1.
+3. **Simultaneous WEGO Planning & Deterministic Resolution (`T-025`):**
+   * All Houses secretly queue their orders for the Year at the same time (Scouting, Trade Offers, Tech Unlocks, Builds/Recruits, Archer Bombardments, and March arrows) and click **Lock In Year**.
+   * Once all Houses lock in, orders resolve simultaneously in strict priority order:
+     1. **Phase A — Economy, Tech & Construction:** Accepted Trades, Skill Tree unlocks, Wall segments, Outposts, Cities, and Unit Recruits resolve first.
+        * *Contested Neutral Outpost Conflict:* If 2+ Houses order an Outpost on the **exact same neutral hex** in the same Year, the site is contested — both Outpost orders bounce (resources refunded) so players must secure it with troops or negotiate!
+        * *Wall vs. March Timing:* Because Walls finish in Phase A before Movement (Phase C), raising a Wall on an edge blocks an enemy Infantry/Cavalry march targeting that edge in the same Year (the attacker bounces back and discovers the new Wall).
+     2. **Phase B — Archer Bombardment:** All ranged volleys over walls fire simultaneously before melee/cavalry marches.
+     3. **Phase C — Simultaneous Marches & Combat:**
+        * *Head-On Crossing (`A → B` while `B → A`):* Crossing armies intercept and fight on the border; the winner advances onto the target hex and the loser is repulsed.
+        * *Shared Destination (`A → C` and `B → C`):* Armies arriving on the same neutral hex clash immediately for control of `C`.
 4. **Royal Merchant (3:1 Fallback Exchange):**
    * Players can always trade **3 of any one resource → 1 of another** with the Royal Merchant.
 5. **Scouting & Expansion Rules:**
@@ -59,7 +70,7 @@ Each round represents **1 Year**:
    * **Bird Scouting (Scouting Tier 1):** Send a flying bird **anywhere** on the map for pure **long-range Intel Cards** (for planning or trading). **Bird-scouted hexes CANNOT have Outposts built on them unless they are connected (adjacent) to your existing settlements.**
    * **No Auto-Claim:** Marching troops onto a neutral hex occupies/guards & reveals it, **without** auto-claiming it for harvest. You must spend **1 Food + 1 Wood** to build an **Outpost** on an adjacent revealed hex to harvest its resource (`+1`).
    * **Capital & Outpost Upgrades:** Once **Cities** (Construction Tier 2) is unlocked, you can upgrade any Outpost **or your Capital** (`2 Wood + 2 Stone`) to a **City** (`+2` yield on roll).
-6. **Year Increments:** After the last surviving House ends its turn, the Year increments (`1459 → 1460`) and a new `2d6` roll begins.
+6. **Year Increments:** After resolution completes, the Year increments (`1459 → 1460`) and a new `2d6` roll begins.
 
 ---
 
