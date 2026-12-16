@@ -215,31 +215,18 @@ export function hasLiveVision(state, playerId, hexId) {
 }
 
 /**
- * Refreshes static Intel Card snapshots for all passive live-vision sources
- * (Scouting T3 Live Spy and Construction T3 Watchtower border hexes).
+ * Refreshes static Intel Card snapshots for all hexes where a surviving player
+ * currently has Live Vision (owned settlements/Capital, troop-occupied hexes,
+ * Scouting T3 Live Spy, and Construction T3 Watchtower border hexes).
  */
 export function refreshPassiveVisionIntel(state) {
   if (!state || !state.tiles) return;
+  const tiles = Object.values(state.tiles);
   for (const player of state.players) {
     if (player.eliminated) continue;
-
-    if (hasSkill(player, 'scouting', 3) && player.liveSpyHexId) {
-      const spyTile = state.tiles[player.liveSpyHexId];
-      if (spyTile) {
-        player.intelCards[spyTile.id] = createIntelSnapshot(spyTile, state.year);
-      }
-    }
-
-    if (hasSkill(player, 'construction', 3)) {
-      const owned = getOwnedTiles(state, player.id);
-      for (const ownedTile of owned) {
-        const neighbors = getNeighborIds(ownedTile.q, ownedTile.r, state.tiles);
-        for (const nid of neighbors) {
-          const neighborTile = state.tiles[nid];
-          if (neighborTile) {
-            player.intelCards[nid] = createIntelSnapshot(neighborTile, state.year);
-          }
-        }
+    for (const tile of tiles) {
+      if (hasLiveVision(state, player.id, tile.id)) {
+        player.intelCards[tile.id] = createIntelSnapshot(tile, state.year);
       }
     }
   }
