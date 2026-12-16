@@ -54,15 +54,15 @@ Each round represents **1 Year** (evolving from sequential turns to **Simultaneo
 2. **Annual Capital Tithe (Choose 1 Resource Each Year):**
    * Every Year, each House asynchronously chooses **+1 Food, Wood, or Stone** from their Capital so nobody is ever soft-locked on Turn 1.
 3. **Simultaneous WEGO Planning & Deterministic Resolution (`T-026`):**
-   * All Houses secretly queue their orders for the Year at the same time (Scouting, Trade Offers, Tech Unlocks, Builds/Recruits, Archer Bombardments, and March arrows) and click **Lock In Year**.
+   * All Houses secretly queue their orders for the Year at the same time (Scouting, Tech Unlocks, Builds/Recruits, Archer Bombardments, and March arrows) and click **Lock In Year**. Truthful **Trades** are negotiated and sealed during the Planning Phase so players can act on newly acquired Intel Cards or resources.
    * Once all Houses lock in, orders resolve simultaneously in strict priority order:
-     1. **Phase A — Economy, Tech & Construction:** Accepted Trades, Skill Tree unlocks, Wall segments, Outposts, Cities, and Unit Recruits resolve first.
-        * *Contested Neutral Outpost Conflict:* If 2+ Houses order an Outpost on the **exact same neutral hex** in the same Year, the site is contested — both Outpost orders bounce (resources refunded) so players must secure it with troops or negotiate!
+     1. **Phase A — Economy, Tech & Construction:** Skill Tree unlocks, Wall segments, Outposts, Cities, and Unit Recruits resolve first.
+        * *Contested Neutral Outpost Conflict:* If 2+ Houses order an Outpost on the **exact same unoccupied neutral hex** in the same Year, both Outpost orders bounce (resources refunded). To secure a contested hex, a House either **marches troops onto that neutral hex first** (blocking rivals from settling there while occupied) or **negotiates**!
         * *Wall vs. March Timing:* Because Walls finish in Phase A before Movement (Phase C), raising a Wall on an edge blocks an enemy Infantry/Cavalry march targeting that edge in the same Year (the attacker bounces back and discovers the new Wall).
      2. **Phase B — Archer Bombardment:** All ranged volleys over walls fire simultaneously before melee/cavalry marches.
      3. **Phase C — Simultaneous Marches & Combat:**
         * *Head-On Crossing (`A → B` while `B → A`):* Crossing armies intercept and fight on the border; the winner advances onto the target hex and the loser is repulsed.
-        * *Shared Destination (`A → C` and `B → C`):* Armies arriving on the same neutral hex clash immediately for control of `C`.
+        * *Shared Destination (`A → C` and `B → C`):* Armies arriving on the same neutral hex clash immediately for control of `C`. Pure **scouting** (On-Foot or Bird) on the same hex never conflicts — multiple Houses can scout the same hex peacefully.
 4. **Royal Merchant (3:1 Fallback Exchange):**
    * Players can always trade **3 of any one resource → 1 of another** with the Royal Merchant.
 5. **Scouting & Expansion Rules:**
