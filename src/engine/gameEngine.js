@@ -161,7 +161,7 @@ export function createInitialState(playerCount = 4) {
     log: [
       {
         year: START_YEAR,
-        text: `Anno Domini ${START_YEAR}. ${count} Houses embark into the shrouded frontier. Draft Phase: Scout 5 hexes, then secretly rank your top 3 Capital choices.`,
+        text: `Anno Domini ${START_YEAR}. Draft Phase: scout 5 hexes and rank your top 3 Capital picks.`,
       },
     ],
   };
@@ -264,7 +264,7 @@ export function setLiveSpy(state, playerId, hexId) {
 
   player.liveSpyHexId = hexId;
   player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
-  addLog(state, `${player.name} positioned a Live Spy across the frontier.`);
+  addLog(state, `${player.name} placed a Live Spy.`);
   return { ok: true, hexId, label: tile.label };
 }
 
@@ -514,10 +514,7 @@ export function resolveSimultaneousCapitals(state) {
     }
   }
 
-  addLog(
-    state,
-    `All Houses simultaneously founded their Capitals across the shrouded frontier. Year ${state.year} begins!`
-  );
+  addLog(state, `All Capitals founded. Year ${state.year} begins.`);
 }
 
 /**

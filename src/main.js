@@ -254,6 +254,52 @@ function handleSelectWallEdge(hexId, edgeIndex) {
 }
 
 // ---------------- Top Bar ----------------
+const DIE_PIP_COORDS = {
+  1: [[14, 14]],
+  2: [
+    [20.5, 7.5],
+    [7.5, 20.5],
+  ],
+  3: [
+    [20.5, 7.5],
+    [14, 14],
+    [7.5, 20.5],
+  ],
+  4: [
+    [7.5, 7.5],
+    [20.5, 7.5],
+    [7.5, 20.5],
+    [20.5, 20.5],
+  ],
+  5: [
+    [7.5, 7.5],
+    [20.5, 7.5],
+    [14, 14],
+    [7.5, 20.5],
+    [20.5, 20.5],
+  ],
+  6: [
+    [7.5, 7.5],
+    [20.5, 7.5],
+    [7.5, 14],
+    [20.5, 14],
+    [7.5, 20.5],
+    [20.5, 20.5],
+  ],
+};
+
+function renderDieSvg(value) {
+  const n = Math.max(1, Math.min(6, Math.round(Number(value) || 1)));
+  const pips = DIE_PIP_COORDS[n] || DIE_PIP_COORDS[1];
+  const pipFill = n === 1 ? '#8c2620' : '#251c15';
+  const pipRadius = n === 1 ? 2.8 : 2.3;
+  const circles = pips
+    .map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="${pipRadius}" fill="${pipFill}" />`)
+    .join('');
+
+  return `<svg class="die-svg" width="28" height="28" viewBox="0 0 28 28" role="img" aria-label="Die ${n}"><rect x="1" y="1" width="26" height="26" rx="5" fill="#f8f2e4" stroke="#c3ae86" stroke-width="1.4" />${circles}</svg>`;
+}
+
 function renderTopBar() {
   const activePlayer = getActivePlayer(state);
   const isPlaying = state.phase === 'playing';
@@ -266,8 +312,8 @@ function renderTopBar() {
 
   const diceHtml = state.lastRoll
     ? `
-      <span class="die-pip">${state.lastRoll.d1}</span>
-      <span class="die-pip">${state.lastRoll.d2}</span>
+      ${renderDieSvg(state.lastRoll.d1)}
+      ${renderDieSvg(state.lastRoll.d2)}
       <span class="dice-sum">= ${state.lastRoll.sum}</span>
     `
     : `<span class="dice-sum" style="margin-left:0;">Turn 0 Draft</span>`;
@@ -276,19 +322,6 @@ function renderTopBar() {
     incomingTradeCount > 0
       ? `<span class="btn-badge" aria-label="${incomingTradeCount} incoming trade offers">${incomingTradeCount}</span>`
       : '';
-
-  const hasScoutBird = Boolean(activePlayer && hasSkill(activePlayer, 'scouting', 1));
-  const hasWideSweep = Boolean(activePlayer && hasSkill(activePlayer, 'scouting', 2));
-  const scoutBtnLabel = hasWideSweep
-    ? 'Scout (Wide Sweep)'
-    : hasScoutBird
-    ? 'Scout (Bird)'
-    : 'Scout (On-Foot)';
-  const scoutBtnTitle = hasWideSweep
-    ? 'Wide Sweep (3-hex vertex triangle): Click any distant hex to chart 3 mutually adjacent hexes, or an adjacent hex for On-Foot Scout (1 Food)'
-    : hasScoutBird
-    ? 'Click any hex to scout (1 Food adjacent On-Foot, or distance Food via Scout Bird)'
-    : 'Click an adjacent hex to On-Foot Scout (1 Food). Unlock Scouting T1 for long-range Scout Birds.';
 
   const { lockedCount, totalSurvivors } = getLockedInProgress(state);
 
@@ -307,29 +340,31 @@ function renderTopBar() {
         type="button"
         id="btn-scout-bird"
         class="btn btn-dark${ui.scoutMode ? ' btn-active' : ''}"
-        title="${escapeHtml(scoutBtnTitle)}"
+        title="Scout an adjacent hex (1 Food), or any hex once Scout Bird is unlocked"
         ${!isPlaying || isCurtained ? 'disabled' : ''}
-      >${scoutBtnLabel}</button>
+      >Scout</button>
 
       <button
         type="button"
         id="btn-outpost-mode"
         class="btn btn-dark${ui.outpostMode ? ' btn-active' : ''}"
-        title="Highlight adjacent revealed neutral hexes eligible for an Outpost (1 Food, 1 Wood)"
+        title="Highlight adjacent revealed neutral hexes to queue an Outpost (1 Food, 1 Wood)"
         ${!isPlaying || isCurtained ? 'disabled' : ''}
-      >Expand</button>
+      >Build Outpost</button>
 
       <button
         type="button"
         id="btn-trade-ledger"
         class="btn btn-dark${ui.activeModal === 'trade' ? ' btn-active' : ''}"
+        title="Propose or respond to truthful Intel Card &amp; resource trades"
         ${isCurtained || state.phase === 'gameover' ? 'disabled' : ''}
-      >Trade Ledger${tradeBadgeHtml}</button>
+      >Trade${tradeBadgeHtml}</button>
 
       <button
         type="button"
         id="btn-skill-tree"
         class="btn btn-dark${ui.activeModal === 'skill' ? ' btn-active' : ''}"
+        title="Unlock Scouting, Construction, and Warfare abilities"
         ${isCurtained ? 'disabled' : ''}
       >Skill Tree</button>
 
@@ -337,15 +372,15 @@ function renderTopBar() {
         type="button"
         id="btn-toggle-view"
         class="btn btn-dark btn-sm${ui.angledView ? ' btn-active' : ''}"
-        title="Toggle 2.5D angled tabletop perspective or flat 2D map"
+        title="Switch between angled 2.5D perspective and flat 2D map"
       >${ui.angledView ? 'Tilt: 2.5D' : 'Flat: 2D'}</button>
 
       <button
         type="button"
         id="btn-toggle-curtain"
         class="btn btn-dark btn-sm"
-        title="Toggle Privacy Hand-Off Curtain between turns"
-      >Curtain: ${state.privacyCurtainEnabled ? 'On' : 'Off'}</button>
+        title="Toggle the hotseat privacy screen between players when locking in turns"
+      >Pass-Screen: ${state.privacyCurtainEnabled ? 'On' : 'Off'}</button>
 
       <button
         type="button"
