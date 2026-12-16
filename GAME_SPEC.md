@@ -46,14 +46,14 @@
 
 * **Starting Resources (`0 Food, 0 Wood, 0 Stone`):** Every House begins Year 1459 with **zero stockpiled resources** (target for `T-025`). The opening economy is driven cleanly by the **Annual Capital Tithe (+1 of choice)**, **`2d6` harvests**, and **truthful trading**.
 
-Each round represents **1 Year** (evolving from sequential turns to **Simultaneous WEGO Years** in `T-025`):
+Each round represents **1 Year** (evolving from sequential turns to **Simultaneous WEGO Years** in `T-026`):
 1. **Year Roll & Harvest (`2d6`):** Two six-sided dice are rolled and announced to all players.
    * **Outposts** (and starting **Capitals**, which begin at Outpost level) produce **+1** of their hex's resource when the Year Roll matches their dice number.
    * **Cities** (upgraded Outposts and upgraded **Capitals**) produce **+2** when the Year Roll matches their dice number.
    * Neutral hexes occupied only by marching troops do **NOT** harvest until an Outpost is built there.
 2. **Annual Capital Tithe (Choose 1 Resource Each Year):**
    * Every Year, each House asynchronously chooses **+1 Food, Wood, or Stone** from their Capital so nobody is ever soft-locked on Turn 1.
-3. **Simultaneous WEGO Planning & Deterministic Resolution (`T-025`):**
+3. **Simultaneous WEGO Planning & Deterministic Resolution (`T-026`):**
    * All Houses secretly queue their orders for the Year at the same time (Scouting, Trade Offers, Tech Unlocks, Builds/Recruits, Archer Bombardments, and March arrows) and click **Lock In Year**.
    * Once all Houses lock in, orders resolve simultaneously in strict priority order:
      1. **Phase A — Economy, Tech & Construction:** Accepted Trades, Skill Tree unlocks, Wall segments, Outposts, Cities, and Unit Recruits resolve first.
