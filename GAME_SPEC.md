@@ -1,4 +1,4 @@
-# Game Specification: 1459 (v2 Design Spec)
+# Game Specification: 1459 (v3 Lean Design Spec)
 
 > **Title:** *1459* (inspired by Fra Mauro's Map — compiled from traded merchant intelligence)  
 > **Setting:** Begins in **Year 1459**  
@@ -8,97 +8,90 @@
 
 ---
 
-## 1. The Board (61-Hex Map & Clean Visuals)
+## 1. The Board (61-Hex Map — 2 Tile Types + 3 Ruins)
 
 * **Shape:** Regular hexagon of radius 4 (**61 hexes** total), axial coordinates `(q, r)` labeled `A1`–`I5`.
-* **Perspective:** Viewed at a **tabletop 2.5D angle** (CSS 3D perspective tilt + extruded hex thickness/shadows) with a quick 2D/3D view toggle.
+* **Perspective:** Viewed at a **tabletop 2.5D angle** (with a quick 2D flat toggle).
 * **Fog of War:** Every hex begins hidden under parchment fog.
-* **Clean Tile Readability (No Noisy Text Labels):**
-  * Do **not** print words like `"Rich"` or `"Std"` on hexes.
-  * Communicate terrain & richness cleanly through visuals: color tint, single vs. double resource icon (for rich clusters), and a clean `2d6` dice number badge (`7` highlighted in gold). Barren wastes show pale parchment/rocky texture with no roll badge.
-* **3 Core Resources:**
-  * **Food** (Fields / Orchards) — recruits Infantry/units, funds Scout Birds, unlocks Fortification tech.
-  * **Wood** (Forests / Timberlands) — builds Outposts & Cities, recruits Archers/Cavalry, unlocks Warfare & Economy tech.
-  * **Stone** (Quarries / Highlands) — builds cheap directional Hex-Edge Walls & Cities, unlocks Economy & Falconry tech.
-* **Dice Numbers (`2d6`):**
-  * Resource hexes have numbers `2`–`12`. **`7` is the most valuable number** (highest `2d6` frequency).
-* **4 Branch Relics:**
-  * Four ancient **Relics** are hidden across the map (one per Skill Tree branch). Moving a unit onto an unclaimed Relic hex immediately **unlocks that entire Skill Tree branch for free**.
+* **Strictly 2 Tile Types (No "Rich Clusters" or Bonus Yield Multipliers):**
+  1. **Resource Hexes** (`Food`, `Wood`, or `Stone`) with a **`2d6` dice number (`2`–`12`)**. The `2d6` roll probability *alone* determines how valuable a hex is (`7` = 6/36 hottest, `6/8` = 5/36, ..., `2/12` = 1/36).
+  2. **Barren Wasteland Hexes** (no resource, no dice number — empty land, buffers, and fortification chokepoints).
+* **3 Ancient Ruins (Branch Relics):**
+  * Three **Ruins** are hidden across the map — one for each of the 3 Skill Tree branches (*Ruin of the Hawk* → Scouting, *Ruin of the Mason* → Construction, *Ruin of Mars* → Warfare).
+  * Moving a unit onto or settling an unclaimed Ruin **immediately unlocks that entire Skill Tree branch for free**.
 
 ---
 
 ## 2. Static Hexagon Intel Cards (The Signature Mechanic)
 
-* Whenever you reveal a hex (Turn 0 Draft, Scout Bird, or moving adjacent/onto it), you gain a **Hexagon Intel Card** in your hand at the bottom of the screen.
+* Whenever you reveal a hex (Turn 0 Draft, On-Foot Scout, Scout Bird, or marching units), you gain a **Hexagon Intel Card** in your bottom hand.
 * Each card is a **static, truthful snapshot** stamped with:
   * **Coordinate** (e.g., `D4`)
   * **Year Observed** (e.g., `1459`)
-  * **Observed Contents** (resource, richness, `2d6` number, Relic, settlement tier, units, and **which of the 6 hex edges had Walls built in that year**).
-* Intel is always **100% truthful** for its stamped year—never forged. Stale cards visually age in sepia, making fresh mid-game scouting and Intel Card trades crucial (e.g., checking whether a rival fortified their East edge since 1459).
+  * **Observed Contents** (resource + `2d6` roll number or Barren, Ruin presence, settlement tier, units, and **which of the 6 hex edges had Walls built in that year**).
+* Intel is always **100% truthful** for its stamped year—never forged. Older cards visually age in sepia.
 
 ---
 
 ## 3. Turn 0 Draft (Ranked Simultaneous Blind Pick)
 
 1. Each player privately clicks **5 shrouded hexes** on the 61-hex map to receive 5 **Year 1459** Hexagon Intel Cards.
-2. Immediately afterward, that player privately **ranks their top 3 Capital choices (`1st`, `2nd`, `3rd`)** among their 5 scouted hexes and locks them in.
-3. Once every player has locked in their top 3 ranks, the engine resolves all Capitals **simultaneously** (maximizing 1st-choice placements while enforcing **≥2-hex spacing** between every pair of Capitals).
-4. Each player receives a **private Turn 0 result note** stating whether they won their 1st choice or were bumped to a lower rank (without revealing who contested them or which direction).
+2. Each player privately **ranks their top 3 Capital choices (`1st`, `2nd`, `3rd`)** among their 5 scouted hexes and locks them in.
+3. Once all players confirm, the engine resolves all Capitals **simultaneously** (maximizing 1st choices while enforcing **≥2-hex spacing**).
+4. Each player receives a **private Turn 0 result note** stating whether they won their 1st choice or were bumped to a lower rank.
 
 ---
 
-## 4. The Year Loop & Resource Economy (1459, 1460, ...)
+## 4. The Year Loop, Settlements & Economy (1459, 1460, ...)
 
 Each round represents **1 Year**:
 1. **Year Roll (`2d6`):** Two six-sided dice are rolled and announced to all players.
 2. **Resource Harvest:**
-   * Controlled **Outposts** produce **+1** of their hex's resource when the Year Roll matches their number (rich tiles add +1 bonus).
-   * Controlled **Cities** and **Capitals** produce **+2** when the Year Roll matches their number (plus Economy tech bonuses).
-3. **Capital Baseline Tithe (Choose 1 Resource Each Year):**
-   * At the start of each player's turn in a new Year, their Capital grants **+1 of any resource they choose** (Food, Wood, or Stone). This ensures no player is ever hard-locked out of Wood/Stone/Food on Turn 1.
+   * **Outposts** (and starting **Capitals**, which begin at Outpost level) produce **+1** of their hex's resource when the Year Roll matches their dice number.
+   * **Cities** (upgraded Outposts and upgraded **Capitals**) produce **+2** when the Year Roll matches their dice number.
+   * Neutral hexes occupied only by marching troops do **NOT** harvest until an Outpost is built there.
+3. **Annual Capital Tithe (Choose 1 Resource Each Year):**
+   * Every Year, each House chooses **+1 Food, Wood, or Stone** from their Capital so nobody is ever soft-locked on Turn 1.
 4. **Royal Merchant (3:1 Fallback Exchange):**
-   * Players can always trade **3 of any one resource for 1 of another** with the Royal Merchant (worse than player-to-player trading, preventing soft-locks).
-5. **Player Actions:**
-   * **Send Scout Bird:** Spend Food (scaling with distance) to chart any hidden/stale hex with a fresh Year-stamped Intel Card.
-   * **Trade Ledger:** Propose or accept truthful sealed trades (Intel Cards by Coordinate+Year without spoiling contents, and/or Resources).
-   * **Expand — Build Outpost ("Rudimentary House"):** On any **adjacent neutral hex you have Intel on**, spend **1 Food + 1 Wood** to establish an **Outpost** (+1 yield on roll).
-   * **Upgrade Outpost → City:** Once Economy Tier 1 is unlocked, spend **2 Wood + 2 Stone** to upgrade an Outpost to a **City** (+2 yield on roll).
-   * **Build Directional Wall Segment:** Click any of the **6 edges** of an owned hex to build a wall segment for **1 Stone** (cheap!).
-   * **Unlock Skill Tree Nodes**, **Recruit Units**, **March / Bombard**.
+   * Players can always trade **3 of any one resource → 1 of another** with the Royal Merchant.
+5. **Scouting & Expansion Rules:**
+   * **On-Foot Scouting (Turn 1):** Scout an adjacent shrouded hex (or march a troop onto it) to reveal it.
+   * **Bird Scouting (Scouting Tier 1):** Send a flying bird **anywhere** on the map for pure **long-range Intel Cards** (for planning or trading). **Bird-scouted hexes CANNOT have Outposts built on them unless they are connected (adjacent) to your existing settlements.**
+   * **No Auto-Claim:** Marching troops onto a neutral hex occupies/guards & reveals it, **without** auto-claiming it for harvest. You must spend **1 Food + 1 Wood** to build an **Outpost** on an adjacent revealed hex to harvest its resource (`+1`).
+   * **Capital & Outpost Upgrades:** Once **Cities** (Construction Tier 2) is unlocked, you can upgrade any Outpost **or your Capital** (`2 Wood + 2 Stone`) to a **City** (`+2` yield on roll).
 6. **Year Increments:** After the last surviving House ends its turn, the Year increments (`1459 → 1460`) and a new `2d6` roll begins.
 
 ---
 
-## 5. Units, Directional Walls & Combat
+## 5. Complementary Skill Tree (3 Branches — Depths 1, 2, and 3)
 
-### 3 Distinct Unit Types
-| Unit | Cost | Move / Year | Special Ability & Role |
-| :--- | :--- | :--- | :--- |
-| **Infantry (Melee)** | 2 Food | 1 hex | Sturdy & cheap frontline. Absorbs hits first; strong holding walled hexes and capturing Capitals. |
-| **Archers (Ranged)** | 1 Food + 1 Wood | 1 hex | **Shoots over walls from 1 hex away!** Can bombard an adjacent enemy hex without moving in, ignoring directional wall defense. |
-| **Cavalry** | 2 Food + 1 Wood | **2 hexes** | Fast raiders & flankers. Moves up to 2 hexes/year to snatch Relics or strike unwalled flanks; penalized when attacking head-on into a walled edge. |
-
-### Directional 6-Side Hex Walls
-* Every hex has **6 sides** (`edges[0..5]`, corresponding to the 6 axial neighbor directions).
-* Each side can independently have a **Wall segment** built for **1 Stone** (requires Fortification Tier 1).
-* A wall segment grants **+2 Defense** (or more with Fortification tech) **only** against melee/cavalry attacks crossing **that specific edge**.
-* **Archers shoot right over walls** from 1 hex away, ignoring wall defense!
-
-### Combat Resolution (`2d6` + Modifiers)
-* **Melee / Cavalry Assault:** Attacker marches into an enemy hex across a specific edge.
-  * `Attacker = 2d6 + Infantry*1 + Cavalry*1.5 + Archers*1 + Flanking Bonus + Tech`
-  * `Defender = 2d6 + Total Defending Units + Edge Wall Bonus (if attacking across a walled edge) + Capital/Watchtower Bonus`
-* **Archer Ranged Bombardment (1 hex away):**
-  * Archers fire from an adjacent owned hex **over walls** (`2d6 + Archer Count` vs `2d6 + Defender Units`, ignoring Wall defense) to whittle down enemy garrisons before Infantry/Cavalry storm the hex!
-* Capturing an opponent's **Capital City** eliminates that House. **Last One Standing** wins!
+| Branch | Depth | Linked Ruin | Base (Turn 1) | Tier 1 | Tier 2 | Tier 3 |
+| :--- | :---: | :--- | :--- | :--- | :--- | :--- |
+| **🦅 Scouting** | **1** | *Ruin of the Hawk* | **On-Foot Scout** (adjacent hexes) | **Scout Bird** (`2🌾 2🪨`) — Send a flying bird anywhere on the map for Intel Cards | — | — |
+| **🏗 Construction** | **2** | *Ruin of the Mason* | **Outpost** (`+1` yield; Capital starts at Outpost level) | **Stone Walls** (`2🌾 2🪵`) — Build cheap `1🪨` hard-block directional edge walls | **Cities** (`3🪵 3🪨`) — Upgrade Outposts & your Capital to Cities (`+2` yield) | — |
+| **⚔ Warfare** | **3** | *Ruin of Mars* | **Infantry** (`2🌾`, 1 hex/yr) | **Archers** (`2🪵 2🪨`) — Unlock Archers (`1🌾 1🪵`, shoot over walls 1 hex away) | **Cavalry** (`3🌾 3🪨`) — Unlock Cavalry (`2🌾 1🪵`, move **2 hexes/yr**) | **Siege Machine** (`4🪵 4🪨`) — Unlock Siege (`2🪵 2🪨`, smash & march through hard-block walls!) |
 
 ---
 
-## 6. Complementary Skill Tree (Clash-of-Clans Style)
+## 6. Units, Hard-Block 6-Side Walls & Combat
 
-| Branch | Relic | Primary Cost | Tier 1 | Tier 2 | Tier 3 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Economy (Outposts & Cities)** | *Relic of Plenty* | **Stone & Wood** | **Settlers Charter** (Upgrade Outposts → Cities: +2 yield) | **Granary Network** (+1 bonus resource on City harvest) | **Grand Charter** (Cities harvest on adjacent rolls ±1) |
-| **Fortification (6-Side Walls)** | *Relic of the Bastion* | **Food & Wood** | **Stone Walls** (Build cheap 1-Stone directional edge walls: +2 Def) | **Watchtowers** (Walled hexes grant +1 Def to adjacent friendly hexes) | **Citadel Keep** (Capitals & Cities gain +3 base Defense) |
-| **Warfare (Melee, Ranged, Cavalry)** | *Relic of Mars* | **Wood & Stone** | **Archery Ranges** (Unlock recruiting Archers — shoot over walls from 1 hex away) | **Cavalry Stables** (Unlock recruiting Cavalry — 2 hex move/year + flanking) | **Siegecraft** (Ignore 2 points of enemy Wall & Citadel defense) |
-| **Falconry (Scouting & Intel)** | *Relic of the Hawk* | **Food & Stone** | **Swift Birds** (-1 distance penalty on Scout Birds) | **Keen Eyes** (Scout Birds also reveal 1 random adjacent hex) | **Master Cartographer** (Scout Birds cost 1 Food flat) |
+### 4 Distinct Unit Types
+| Unit | Cost | Move / Year | Unlock | Role & Special Rule |
+| :--- | :--- | :---: | :--- | :--- |
+| **🛡 Infantry (Melee)** | `2🌾` | 1 hex | Turn 1 | Sturdy & cheap frontline. Blocked by enemy walls (must go around). |
+| **🏹 Archers (Ranged)** | `1🌾 1🪵` | 1 hex | Warfare T1 | **Shoots over walls from 1 hex away!** Bombards adjacent enemy hexes without moving in. |
+| **🐎 Cavalry** | `2🌾 1🪵` | **2 hexes** | Warfare T2 | Fast raiders & flankers (2 hexes/year). Blocked by enemy walls (must go around). |
+| **🪨 Siege Machine** | `2🪵 2🪨` | 1 hex | Warfare T3 | **Wall-breaker!** Can attack directly through a **Hard-Block Wall**, destroying that wall edge on victory (or breaching it on assault). |
+
+### Directional Hard-Block 6-Side Walls
+* Each owned hex has **6 individual sides** (`walls[0..5]`).
+* Building a wall on 1 side costs **1 Stone** (requires Construction Tier 1). Walls are **purely constructive** (your own troops pass freely through your own gates).
+* **Hard Block Rule:** Enemy **Infantry** and **Cavalry** **cannot** march across a walled hex edge at all! To take a walled hex, enemies must:
+  1. **Go around** to an unwalled side,
+  2. **Shoot over the wall** with **Archers** from 1 hex away, OR
+  3. Bring a **Siege Machine** (Warfare Tier 3) to smash through the walled edge!
+
+### Combat Resolution (`2d6` + Unit Strength)
+* **Assault:** `2d6 + Infantry*1 + Archers*1 + Cavalry*1.5 + Siege*2 + Flanking (+1 per adjacent friendly unit hex)` vs `2d6 + Defender Units + Capital (+2)`.
+* **Archer Bombardment (Over Walls):** `2d6 + Archers*2` vs `2d6 + Defender Units` — chips down enemy units from 1 hex away over any wall.
+* Capturing an opponent's **Capital** eliminates that House. **Last One Standing** wins!

@@ -131,7 +131,33 @@
 
 ---
 
-## Wave 4 — Verification & Polish (After Wave 3)
+## Wave 4 — v3 Lean Design Alignment (2 Tile Types, 3-Branch Skill Tree, Hard-Block Walls, No Auto-Claim)
+
+> **Commit Standard:** Every sub-agent makes **small, logical, functional commits** inside its dedicated git worktree (`.worktrees/tXXX`) before merging to `main` with `--no-ff`.
+
+### T-017 — Engine v3: Simplify Map, 3-Branch Skill Tree (1/2/3), Hard-Block Walls, Siege & No Auto-Claim
+* **Owner Files:** `src/engine/mapGen.js`, `src/engine/skillTree.js`, `src/engine/gameEngine.js`
+* **Scope (broken into small functional commits on `feat/t017-engine-v3`):**
+  1. **Map Simplification (`mapGen.js`):** Remove "rich clusters" & `richness` bonus yield completely. Generate strictly **Resource Hexes** (`food`/`wood`/`stone` + `2d6` roll `2..12`) and **Barren Wasteland Hexes** (`none`), plus **3 Ruins** (1 per branch). Add `isCapital` and `unitOwnerId` + `units: { infantry, archers, cavalry, siege }`.
+  2. **3-Branch Skill Tree (`skillTree.js`):** Replace 4 branches with **Scouting (Depth 1: Scout Bird)**, **Construction (Depth 2: Stone Walls → Cities)**, and **Warfare (Depth 3: Archers → Cavalry → Siege Machine)**.
+  3. **Settlements & Scouting (`gameEngine.js`):** Capital starts at Outpost level (`+1` on roll) and can upgrade to City (`+2` on roll) once Construction T2 is unlocked. Add **On-Foot Scout** (adjacent hexes, Turn 1) vs **Scout Bird** (requires Scouting T1, global Intel only, cannot build unconnected Outposts).
+  4. **No Auto-Claim & Hard-Block Walls + Siege (`gameEngine.js`):** Marching onto a neutral hex occupies/reveals it (`unitOwnerId`) without auto-claiming `ownerId` for harvest. Enemy Infantry & Cavalry are **hard-blocked** from crossing any walled edge (checked in both `getValidMarchTargets` and `marchArmy`); **Siege Machines** (`2🪵 2🪨`, Warfare T3) can assault through walled edges and smash the wall!
+
+### T-018 — Board & Bottom Hand v3: Clean Single Icons, Distinct 3 Ruins, Hard-Block Walls & Siege (Parallel after T-017)
+* **Owner Files:** `src/ui/hexBoard.js`, `src/ui/bottomHand.js`
+* **Scope:** Remove doubled rich icons; render single crisp resource icons + `2d6` tokens, distinct icons/colors for the 3 Ruins, neutral-occupied troop markers (troops on an unclaimed hex), and `🪨`/catapult Siege unit badge.
+
+### T-019 — Skill Tree Modal v3: Asymmetric 3-Branch Layout (Depths 1, 2, 3) (Parallel after T-017)
+* **Owner File:** `src/ui/skillTreeModal.js`
+* **Scope:** Render the clean 3-branch tree (*Scouting* 1-deep, *Construction* 2-deep, *Warfare* 3-deep) showing each branch's Turn 1 base ability, unlock tiers, and linked Ruin.
+
+### T-020 — App Controller v3: On-Foot vs Bird Scout, Capital Upgrade to City, Siege & Hard-Block UX (After T-018/T-019)
+* **Owner File:** `src/main.js`
+* **Scope:** Wire On-Foot Scout (adjacent) vs Scout Bird (unlocked via Scouting T1), Capital upgrade (`Outpost → City`), Siege Machine recruitment & wall-breach feedback, and clear inspector messaging when troops occupy a neutral hex ("Build Outpost to harvest").
+
+---
+
+## Wave 5 — Automated Verification & Polish (After Wave 4)
 
 ### T-006 — Engine Logic & Edge-Case Verification
 * **Owner File:** `tests/verify_engine.html`
