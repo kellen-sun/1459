@@ -254,6 +254,52 @@ function handleSelectWallEdge(hexId, edgeIndex) {
 }
 
 // ---------------- Top Bar ----------------
+const DIE_PIP_COORDS = {
+  1: [[14, 14]],
+  2: [
+    [20.5, 7.5],
+    [7.5, 20.5],
+  ],
+  3: [
+    [20.5, 7.5],
+    [14, 14],
+    [7.5, 20.5],
+  ],
+  4: [
+    [7.5, 7.5],
+    [20.5, 7.5],
+    [7.5, 20.5],
+    [20.5, 20.5],
+  ],
+  5: [
+    [7.5, 7.5],
+    [20.5, 7.5],
+    [14, 14],
+    [7.5, 20.5],
+    [20.5, 20.5],
+  ],
+  6: [
+    [7.5, 7.5],
+    [20.5, 7.5],
+    [7.5, 14],
+    [20.5, 14],
+    [7.5, 20.5],
+    [20.5, 20.5],
+  ],
+};
+
+function renderDieSvg(value) {
+  const n = Math.max(1, Math.min(6, Math.round(Number(value) || 1)));
+  const pips = DIE_PIP_COORDS[n] || DIE_PIP_COORDS[1];
+  const pipFill = n === 1 ? '#8c2620' : '#251c15';
+  const pipRadius = n === 1 ? 2.8 : 2.3;
+  const circles = pips
+    .map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="${pipRadius}" fill="${pipFill}" />`)
+    .join('');
+
+  return `<svg class="die-svg" width="28" height="28" viewBox="0 0 28 28" role="img" aria-label="Die ${n}"><rect x="1" y="1" width="26" height="26" rx="5" fill="#f8f2e4" stroke="#c3ae86" stroke-width="1.4" />${circles}</svg>`;
+}
+
 function renderTopBar() {
   const activePlayer = getActivePlayer(state);
   const isPlaying = state.phase === 'playing';
@@ -266,8 +312,8 @@ function renderTopBar() {
 
   const diceHtml = state.lastRoll
     ? `
-      <span class="die-pip">${state.lastRoll.d1}</span>
-      <span class="die-pip">${state.lastRoll.d2}</span>
+      ${renderDieSvg(state.lastRoll.d1)}
+      ${renderDieSvg(state.lastRoll.d2)}
       <span class="dice-sum">= ${state.lastRoll.sum}</span>
     `
     : `<span class="dice-sum" style="margin-left:0;">Turn 0 Draft</span>`;
