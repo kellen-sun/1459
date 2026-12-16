@@ -50,3 +50,11 @@ game/
   2. **Static Intel:** Hexes for which the player holds an `IntelCard` (displays the snapshot contents + Year badge, slightly aged/sepia if stale).
   3. **Shrouded Fog:** All other hexes show only their coordinate label (e.g., `E4`) on textured parchment fog.
 * **Multiplayer Readiness:** Because `src/engine/` has zero DOM dependencies and explicit per-player intel snapshots, migrating to online multiplayer later only requires running `src/engine/` on a server and sending each client their own `intelCards` + live-vision slice.
+
+---
+
+## 4. Planned Future Architecture Upgrades (Post-Playtest Backlog)
+
+* **Domain-Split Engine Modules:** Split `src/engine/gameEngine.js` into focused, ~150-line modules (`draft.js`, `economy.js`, `combat.js`, `trade.js`, `vision.js`) for easier maintenance and parallel sub-agent ownership.
+* **Client / Server / Shared Split (`shared/engine/`, `client/`, `server/`):** Move the headless engine into `shared/engine/` so an authoritative WebSocket room server (e.g., Cloudflare Workers / Durable Objects or Node `ws`) and the browser client share the exact same rules with cheat-proof server-enforced Fog of War.
+* **TypeScript Migration (Optional, Post-Rule-Stabilization):** Introduce TypeScript once core mechanics stabilize to gain compile-time contract safety across `shared/engine/`, `client/`, and `server/`.
