@@ -306,6 +306,6 @@
   * Rename ambiguous top-bar buttons to crystal-clear labels with hover tooltips: `Expand` → `Build Outpost`, `Trade Ledger` → `Trade`, `Curtain: On/Off` → `Pass-Screen: On/Off` (explaining hotseat privacy screen on turn hand-off), `Scout (On-Foot)` → `Scout`.
   * Keep *"Anno Domini 1459"*, while trimming fluffier frontier prose across `gameEngine.js`, `main.js`, and modals for crisp, scannable copy.
 * **T-022 — Engine Domain Modularization:** Split `src/engine/gameEngine.js` into focused domain modules (`draft.js`, `economy.js`, `combat.js`, `trade.js`, `vision.js`) so multiple engine sub-agents can work in parallel cleanly.
-* **T-023 — TypeScript Migration (Post-Rule-Stabilization):** Migrate `shared/engine/`, `client/`, and `server/` to TypeScript for end-to-end compile-time type safety once gameplay rules settle.
+* **T-023 — Zero-Build TypeScript Checking (`tsconfig.json` `checkJs: true` + `types.d.ts`):** Add `typescript` devDependency, `tsconfig.json` (`checkJs: true`, `noEmit: true`), `src/engine/types.d.ts` core domain interfaces, JSDoc type annotations across `src/engine/`, and `npm run typecheck` (`tsc --noEmit`) — full TypeScript compile-time safety with zero browser build step!
 * **T-015 — Competitive Elo Rating & Achievements:** Persistent match history, Elo calculation, and milestone achievements.
 * **T-016 — Optional AI Bots:** Add bots only after the multiplayer gameplay loop is tuned and fun.
