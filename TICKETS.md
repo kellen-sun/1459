@@ -67,9 +67,9 @@
 
 ---
 
-## Wave 2 — Integration & Turn Flow (1 Sub-Agent, depends on Wave 1)
+## Wave 2 — Integration & Turn Flow (`DONE` — merged into `main`)
 
-### T-005 — App Controller, Privacy Hand-Off & Side Panel
+### T-005 — App Controller, Privacy Hand-Off & Side Panel (`DONE` — commit `0db9a04`, merged `3dd0a47`)
 * **Owner File:** `src/main.js`
 * **Scope:**
   * Connects `gameEngine.js` with `hexBoard.js`, `bottomHand.js`, `tradeModal.js`, and `skillTreeModal.js`.
