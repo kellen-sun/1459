@@ -265,21 +265,25 @@
 
 ---
 
-## Wave 11 — Playtest QoL & Intel Clarity (Parallel Worktrees)
+## Wave 11 — Playtest QoL & Intel Clarity (`DONE` — all 3 merged into `main`, 30/30 tests passing)
 
-### T-034A — Undo Lock-In & Auto-Refresh Live-Vision Intel Cards (Engine + Protocol + Tests)
+### T-034A — Undo Lock-In & Auto-Refresh Live-Vision Intel Cards (`DONE` — 3 commits, merged into `main`)
 * **Owner Files:** `src/engine/gameEngine.js`, `src/engine/protocol.js`, `tests/engine.test.js`, `tests/protocol.test.js`
 * **Scope:**
   1. Add `unlockYearOrders(state, playerId)` + `UNLOCK_YEAR` action in `protocol.js` so a locked-in player can undo their lock-in before all Houses lock in and resolve the Year.
   2. Update `refreshPassiveVisionIntel(state)` to refresh `intelCards[tile.id]` for **every** hex with `hasLiveVision(state, p.id, tile.id)` (including owned Capital/Outposts/Cities and troop-occupied hexes) on Year rollover so owned Intel Cards never stay stuck at `Yr 1459`.
   3. Add unit tests verifying Undo Lock-In and automatic Year-timestamp refresh for owned Capitals/Outposts.
 
-### T-034B — Rival Presence on Intel Cards, Board Snapshots & Undo Lock-In UI
+### T-034B — Rival Presence on Intel Cards, Board Snapshots & Undo Lock-In UI (`DONE` — 3 commits, merged into `main`)
 * **Owner Files:** `src/ui/bottomHand.js`, `src/ui/hexBoard.js`, `src/main.js`, `src/ui/styles.css`
 * **Scope:**
   1. **Bottom Hexagon Intel Cards (`bottomHand.js`):** Visually display when a card shows another House's settlement or troops (colored House crest/dot + player name on card & tooltip).
   2. **Board Static Snapshots (`hexBoard.js`):** Clearly render observed rival House border color & troop owner color on static Intel hexes (including Capital/City/Outpost + unit owner).
   3. **Undo Lock-In Button (`main.js`):** When `viewer.lockedInYear` is true in Online mode, render an active **`🔓 Undo Lock-In (X/N)`** button dispatching `UNLOCK_YEAR`, and show observed House owner/troop owner with color dots in the Hex Inspector.
+
+### T-035 — Persist Dismissed Turn 0 Capital Result Notice (`DONE` — `b5a7218`, merged into `main`)
+* **Owner File:** `src/main.js`
+* **Scope:** Track dismissed Turn 0 Capital Result notices per player in client UI state (`dismissedDraftNotePlayers`) so incoming online `STATE_UPDATE`s never re-display it after dismissal.
 
 ---
 
