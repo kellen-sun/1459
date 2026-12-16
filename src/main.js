@@ -79,13 +79,18 @@ const ui = {
   lobbyError: '',
   lobbyOnlineMaxPlayers: 4,
   copiedRoomCode: false,
+  dismissedDraftNotePlayers: new Set(),
 };
 
 function getOnlineClient() {
   if (!onlineClient) {
     onlineClient = createOnlineClient({
       onRoomUpdate(msg) {
+        const prevStarted = Boolean(roomInfo?.started);
         roomInfo = msg;
+        if (!prevStarted && msg.started) {
+          ui.dismissedDraftNotePlayers.clear();
+        }
         yourPlayerId = msg.yourPlayerId ?? yourPlayerId;
         mode = 'online';
         ui.lobbyError = '';
@@ -143,6 +148,7 @@ function handleLeaveOnlineRoom() {
   onlineStatus = 'disconnected';
   ui.lobbyError = '';
   ui.copiedRoomCode = false;
+  ui.dismissedDraftNotePlayers.clear();
   ui.activeModal = 'lobby';
   renderTopBar();
   renderModal();
@@ -338,6 +344,7 @@ function startNewMatch(playerCount, privacyCurtainEnabled) {
   ui.activeModal = null;
   ui.hasStartedMatch = true;
   ui.lobbyError = '';
+  ui.dismissedDraftNotePlayers.clear();
   clearStatus();
   renderAll();
 }
@@ -1136,7 +1143,10 @@ function bindInspectorWidgets(activePlayer) {
   });
 
   dom.inspectorPanel.querySelector('#btn-dismiss-draft-note')?.addEventListener('click', () => {
-    if (activePlayer) activePlayer.draftResultNote = null;
+    if (activePlayer) {
+      ui.dismissedDraftNotePlayers.add(activePlayer.id);
+      activePlayer.draftResultNote = null;
+    }
     renderInspectorPanel();
   });
 
@@ -1278,7 +1288,10 @@ function renderInspectorPanel() {
   const merchantHtml = buildMerchantWidgetHtml(activePlayer);
 
   const draftNoticeHtml =
-    state.phase === 'playing' && activePlayer && activePlayer.draftResultNote
+    state.phase === 'playing' &&
+    activePlayer &&
+    activePlayer.draftResultNote &&
+    !ui.dismissedDraftNotePlayers.has(activePlayer.id)
       ? `
         <div style="background:#f5ebd4;border:1px solid var(--gold-accent);border-radius:5px;padding:7px 9px;margin-bottom:8px;font-size:0.84rem;line-height:1.35;color:var(--ink-dark);">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
