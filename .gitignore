@@ -20,3 +20,7 @@ build/
 # Logs
 *.log
 npm-debug.log*
+
+# Parallel sub-agent git worktrees
+.worktrees/
+
