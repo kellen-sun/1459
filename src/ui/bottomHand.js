@@ -124,7 +124,14 @@ function getCardBadge(card) {
   return null;
 }
 
-function buildCardTooltip(card, currentYear) {
+function getShortHouseName(name) {
+  if (!name) return '';
+  const trimmed = String(name).trim();
+  const stripped = trimmed.replace(/^House\s+/i, '');
+  return stripped || trimmed;
+}
+
+function buildCardTooltip(card, currentYear, owner = null, unitOwner = null) {
   const parts = [`${card.label} (Observed Yr ${card.observedYear})`];
   if (card.observedYear < currentYear) {
     parts.push('Stale intel');
@@ -135,10 +142,16 @@ function buildCardTooltip(card, currentYear) {
   } else {
     parts.push('Barren (Roll —)');
   }
-  if (card.relic && !card.relic.claimed) {
-    parts.push(`Unclaimed Ruin: ${card.relic.name}`);
-  }
-  if (card.isCapital) {
+  if (owner) {
+    const bldgRole = card.isCapital
+      ? card.building === 'city'
+        ? 'Capital City'
+        : 'Capital'
+      : card.building && BUILDING_LABEL[card.building]
+      ? BUILDING_LABEL[card.building]
+      : 'Territory';
+    parts.push(`Owner: ${owner.name} (${bldgRole})`);
+  } else if (card.isCapital) {
     parts.push(
       card.building === 'city'
         ? 'Building: Capital City (+2 yield)'
@@ -146,6 +159,9 @@ function buildCardTooltip(card, currentYear) {
     );
   } else if (card.building && BUILDING_LABEL[card.building]) {
     parts.push(`Building: ${BUILDING_LABEL[card.building]}`);
+  }
+  if (card.relic && !card.relic.claimed) {
+    parts.push(`Unclaimed Ruin: ${card.relic.name}`);
   }
   const totalUnits = getTotalUnits(card.units);
   if (totalUnits > 0) {
@@ -155,7 +171,11 @@ function buildCardTooltip(card, currentYear) {
     if (u.archers > 0) unitParts.push(`Archers ${u.archers}`);
     if (u.cavalry > 0) unitParts.push(`Cavalry ${u.cavalry}`);
     if (u.siege > 0) unitParts.push(`Siege ${u.siege}`);
-    parts.push(`Units: ${unitParts.join(', ')}`);
+    if (unitOwner) {
+      parts.push(`Troops: ${unitOwner.name} (${unitParts.join(', ')})`);
+    } else {
+      parts.push(`Troops: ${unitParts.join(', ')}`);
+    }
   }
   const wallCount = getWallCount(card.walls);
   if (wallCount > 0) {
@@ -307,10 +327,15 @@ export function renderBottomHand(container, state, viewOptions = {}, callbacks =
     tray.appendChild(hint);
   } else {
     for (const card of cards) {
+      const owner = card.ownerId ? getPlayerById(state, card.ownerId) : null;
+      const unitOwner = card.unitOwnerId ? getPlayerById(state, card.unitOwnerId) : null;
+      const presentPlayer = owner || unitOwner;
+      const isRivalPresence = Boolean(presentPlayer && presentPlayer.id !== viewer.id);
+
       const cardEl = document.createElement('div');
       cardEl.className = 'hex-intel-card';
       cardEl.dataset.hexId = card.hexId;
-      cardEl.title = buildCardTooltip(card, state.year);
+      cardEl.title = buildCardTooltip(card, state.year, owner, unitOwner);
 
       const isStale = card.observedYear < state.year;
       const hasUnclaimedRelic = Boolean(card.relic && !card.relic.claimed);
@@ -323,6 +348,15 @@ export function renderBottomHand(container, state, viewOptions = {}, callbacks =
         cardEl.classList.add('relic-card');
         if (card.relic.branchId) {
           cardEl.classList.add(`relic-${card.relic.branchId}`);
+        }
+      }
+      if (presentPlayer) {
+        cardEl.classList.add('has-owner');
+        cardEl.style.setProperty('--presence-color', presentPlayer.color);
+        if (isRivalPresence) {
+          cardEl.classList.add('rival-presence');
+        } else {
+          cardEl.classList.add('own-presence');
         }
       }
       if (isActive) cardEl.classList.add('active-card');
@@ -357,6 +391,25 @@ export function renderBottomHand(container, state, viewOptions = {}, callbacks =
       cardEl.appendChild(yearEl);
       cardEl.appendChild(resEl);
       cardEl.appendChild(rollEl);
+
+      if (presentPlayer) {
+        const ownerTag = document.createElement('span');
+        ownerTag.className = isRivalPresence
+          ? 'card-owner-tag is-rival'
+          : 'card-owner-tag is-own';
+
+        const dotEl = document.createElement('span');
+        dotEl.className = 'card-owner-dot';
+        dotEl.style.background = presentPlayer.color;
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'card-owner-name';
+        nameEl.textContent = getShortHouseName(presentPlayer.name);
+
+        ownerTag.appendChild(dotEl);
+        ownerTag.appendChild(nameEl);
+        cardEl.appendChild(ownerTag);
+      }
 
       const badge = getCardBadge(card);
       if (badge) {

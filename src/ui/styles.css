@@ -684,6 +684,73 @@ html, body {
   white-space: nowrap;
 }
 
+.hex-intel-card.has-owner {
+  padding: 7px 6px;
+}
+
+.hex-intel-card.has-owner .card-res {
+  margin-top: 1px;
+  font-size: 0.74rem;
+}
+
+.hex-intel-card.has-owner .card-roll {
+  margin-top: 2px;
+  font-size: 0.7rem;
+}
+
+.hex-intel-card.rival-presence {
+  box-shadow: inset 0 0 0 2.5px var(--presence-color, var(--wax-red));
+}
+
+.hex-intel-card.own-presence {
+  box-shadow: inset 0 0 0 2px var(--presence-color, var(--gold-accent));
+}
+
+.card-owner-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 78px;
+  margin-top: 2px;
+  padding: 1px 5px;
+  border-radius: 8px;
+  font-family: var(--font-display);
+  font-size: 0.6rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  background: rgba(255, 252, 244, 0.88);
+  color: var(--ink-dark);
+  border: 1px solid rgba(37, 28, 21, 0.22);
+}
+
+.card-owner-tag.is-rival {
+  background: rgba(36, 25, 17, 0.88);
+  color: #fff6e5;
+  border-color: var(--presence-color, var(--wax-red));
+}
+
+.card-owner-tag.is-own {
+  background: rgba(255, 250, 236, 0.92);
+  color: var(--ink-dark);
+  border-color: var(--presence-color, var(--gold-accent));
+}
+
+.card-owner-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+
+.card-owner-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------------- Modals ---------------- */
 .modal-root {
   position: fixed;

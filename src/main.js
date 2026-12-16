@@ -441,7 +441,7 @@ function renderDieSvg(value) {
 function renderTopBar() {
   const viewer = getViewerPlayer(state);
   const isOnline = mode === 'online';
-  const isPlaying = state.phase === 'playing' && !viewer?.lockedInYear;
+  const isPlaying = state.phase === 'playing' && !activePlayer?.lockedInYear;
   const isCurtained = Boolean(!isOnline && state.awaitingHandoff && ui.activeModal !== 'lobby');
   const isLockedIn = Boolean(viewer && viewer.lockedInYear);
 
@@ -491,10 +491,25 @@ function renderTopBar() {
       >Pass-Screen: ${state.privacyCurtainEnabled ? 'On' : 'Off'}</button>
     `;
 
-  const lockInLabel =
-    isOnline && isLockedIn
-      ? `✓ Locked In (${lockedCount}/${totalSurvivors}) — Waiting...`
-      : `Lock In Year ${state.year} (${lockedCount}/${totalSurvivors})`;
+  const lockInBtnHtml =
+    isOnline && state.phase === 'playing' && isLockedIn
+      ? `
+      <button
+        type="button"
+        id="btn-unlock-year"
+        class="btn btn-gold"
+        title="Unlock your Year orders to make changes before everyone locks in"
+      >🔓 Undo Lock-In (${lockedCount}/${totalSurvivors})</button>
+    `
+      : `
+      <button
+        type="button"
+        id="btn-lock-in-year"
+        class="btn btn-wax"
+        title="Lock in your queued Year ${state.year} orders. When all surviving Houses lock in, the Year resolves simultaneously."
+        ${!isPlaying || isCurtained || !viewer || isLockedIn ? 'disabled' : ''}
+      >${escapeHtml(`Lock In Year ${state.year} (${lockedCount}/${totalSurvivors})`)}</button>
+    `;
 
   dom.topBar.innerHTML = `
     <div class="brand-block">
@@ -556,13 +571,7 @@ function renderTopBar() {
 
       ${curtainBtnHtml}
 
-      <button
-        type="button"
-        id="btn-lock-in-year"
-        class="btn btn-wax"
-        title="Lock in your queued Year ${state.year} orders. When all surviving Houses lock in, the Year resolves simultaneously."
-        ${!isPlaying || isCurtained || !viewer || isLockedIn ? 'disabled' : ''}
-      >${escapeHtml(lockInLabel)}</button>
+      ${lockInBtnHtml}
 
       <button
         type="button"
@@ -645,6 +654,25 @@ function renderTopBar() {
     renderAll();
   });
 
+  dom.topBar.querySelector('#btn-unlock-year')?.addEventListener('click', () => {
+    if (state.phase !== 'playing' || isCurtained) return;
+    const current = getViewerPlayer(state);
+    if (!current || !current.lockedInYear) return;
+    const res = dispatchGameAction({ type: 'UNLOCK_YEAR' });
+    if (!res.ok) {
+      setStatus(res.error || 'Could not unlock Year orders.', true);
+      renderPhaseBanner();
+      return;
+    }
+    if (res.pending) {
+      setStatus(`Unlocking Year ${state.year} orders...`);
+      renderPhaseBanner();
+      return;
+    }
+    setStatus(`Unlocked Year ${state.year} orders — you may edit before locking in again.`);
+    renderAll();
+  });
+
   dom.topBar.querySelector('#btn-lock-in-year')?.addEventListener('click', () => {
     if (state.phase !== 'playing' || isCurtained) return;
     const current = getViewerPlayer(state);
@@ -718,7 +746,7 @@ function renderPhaseBanner() {
   } else if (state.phase === 'playing' && viewer) {
     if (isOnline && viewer.lockedInYear) {
       const { lockedCount, totalSurvivors } = getLockedInProgress(state);
-      text = `✓ Year ${state.year} Orders Locked In (${lockedCount}/${totalSurvivors}) — Waiting for other Houses...`;
+      text = `✓ Locked In (${lockedCount}/${totalSurvivors}) — Waiting for other Houses (click Undo Lock-In to edit)`;
     } else if (ui.scoutMode) {
       const hasBird = hasSkill(viewer, 'scouting', 1);
       const hasWideSweep = hasSkill(viewer, 'scouting', 2);
@@ -1285,7 +1313,7 @@ function renderInspectorPanel() {
     hasSkill(activePlayer, 'scouting', 3) && activePlayer.liveSpyHexId === tile.id;
   const liveVision = hasLiveVision(state, activePlayer.id, tile.id);
   const isPassiveLiveVision = liveVision && !isOwned && !isNeutralOccupied;
-  const isPlaying = state.phase === 'playing' && !viewer?.lockedInYear;
+  const isPlaying = state.phase === 'playing' && !activePlayer?.lockedInYear;
   const hasLiveSpySkill = hasSkill(activePlayer, 'scouting', 3);
 
   const liveSpyBtnHtml =
@@ -1705,10 +1733,19 @@ function renderInspectorPanel() {
   if (card) {
     const isStale = card.observedYear < state.year;
     const snapOwner = card.ownerId ? getPlayerById(state, card.ownerId) : null;
+    const snapUnitOwner = card.unitOwnerId ? getPlayerById(state, card.unitOwnerId) : null;
+    const totalSnapUnits = getTotalUnits(card.units);
     const rollText =
       card.diceNumber != null
         ? `${card.diceNumber}${card.diceNumber === 7 ? ' ★ Prime' : ''}`
         : '—';
+    const observedHouseHtml = snapOwner
+      ? `<div style="grid-column:1 / -1;"><strong>Observed House:</strong> <span class="player-dot" style="background:${escapeHtml(snapOwner.color)};vertical-align:middle;"></span>${escapeHtml(snapOwner.name)}${card.isCapital || card.building ? ` · ${escapeHtml(formatBuildingLabel(card.building, card.isCapital))}` : ''}</div>`
+      : `<div><strong>Observed House:</strong> Unclaimed</div><div><strong>Settlement:</strong> ${escapeHtml(formatBuildingLabel(card.building, card.isCapital))}</div>`;
+    const observedTroopsHtml =
+      totalSnapUnits > 0
+        ? `<div style="grid-column:1 / -1;"><strong>Observed Troops:</strong> ${snapUnitOwner ? `<span class="player-dot" style="background:${escapeHtml(snapUnitOwner.color)};vertical-align:middle;"></span>${escapeHtml(snapUnitOwner.name)} · ` : ''}${escapeHtml(formatUnitsSummary(card.units))}</div>`
+        : `<div><strong>Observed Troops:</strong> None</div>`;
     const relicRow = card.relic
       ? `<div style="grid-column:1 / -1;"><strong>Ruin:</strong> ${escapeHtml(card.relic.name)} (${card.relic.claimed ? 'Claimed' : 'Unclaimed'})</div>`
       : '';
@@ -1725,10 +1762,9 @@ function renderInspectorPanel() {
       <div class="inspector-meta">
         <div><strong>Terrain:</strong> ${escapeHtml(formatResourceSummary(card.resource))}</div>
         <div><strong>Roll:</strong> ${escapeHtml(rollText)}</div>
-        <div><strong>House:</strong> ${escapeHtml(snapOwner ? snapOwner.name : 'Unclaimed')}</div>
-        <div><strong>Settlement:</strong> ${escapeHtml(formatBuildingLabel(card.building, card.isCapital))}</div>
+        ${observedHouseHtml}
         <div><strong>Walls:</strong> 🧱 ${escapeHtml(formatWallSummary(card.walls))}</div>
-        <div><strong>Units:</strong> ${escapeHtml(formatUnitsSummary(card.units))}</div>
+        ${observedTroopsHtml}
         ${relicRow}
       </div>
       ${actionBtnsHtml}
