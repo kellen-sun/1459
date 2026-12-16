@@ -185,9 +185,9 @@
 
 ---
 
-## Wave 7 — Economy Tuning (Ready to Run)
+## Wave 7 — Economy Tuning (`DONE` — merged into `main`)
 
-### T-025 — Zero Starting Resources (`0 Food, 0 Wood, 0 Stone`)
+### T-025 — Zero Starting Resources (`0 Food, 0 Wood, 0 Stone`) (`DONE` — 2 commits, merged into `main`, 16/16 tests passing)
 * **Owner Files:** `src/engine/gameEngine.js`, `tests/engine.test.js`
 * **Scope:** Drop initial player resources in `createInitialState` from `{ food: 4, wood: 3, stone: 3 }` to `{ food: 0, wood: 0, stone: 0 }` so the opening economy is driven cleanly by the Annual Capital Tithe (`+1` of choice), `2d6` harvests, and truthful trading. Update engine tests accordingly.
 
