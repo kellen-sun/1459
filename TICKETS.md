@@ -287,9 +287,9 @@
 
 ---
 
-## Wave 12 — Interactive Camera (Vector Pan & Zoom)
+## Wave 12 — Interactive Camera (`DONE` — merged into `main`, 30/30 tests passing)
 
-### T-036 — Vector SVG Pan & Zoom + 2.5D Perspective Refinement
+### T-036 — Vector SVG Pan & Zoom + 2.5D Perspective Refinement (`DONE` — 2 commits, merged into `main`)
 * **Owner Files:** `src/ui/hexBoard.js`, `src/ui/styles.css`, `src/main.js`
 * **Scope (small functional commits on `feat/t036-pan-zoom`):**
   1. **Vector `viewBox` Camera (`hexBoard.js`):** Support `{ zoom, panX, panY }` camera state (zoom `0.85×`–`3.0×`), scroll-wheel zoom toward cursor, click-and-drag panning (with 6px drag threshold so hex clicks never misfire), and `focusHex(hexId)` helper.
