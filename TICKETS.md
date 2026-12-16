@@ -157,7 +157,18 @@
 
 ---
 
-## Wave 5 — Automated Verification & Polish (After Wave 4)
+## Wave 5 — Finalized 3×3 Skill Tree Expansion (After Wave 4 Playtest)
+
+### T-021 — Balanced 3×3 Skill Tree: Wide Sweep (Vertex Triangle), Live Spy & Watchtowers
+* **Owner Files:** `src/engine/skillTree.js`, `src/engine/gameEngine.js`, `src/ui/hexBoard.js`, `src/main.js`
+* **Scope (small functional commits on `feat/t021-3x3-skill-tree`):**
+  1. **Scouting T2 — Wide Sweep:** Bird flights reveal a **3-hex triangle sharing a single vertex** (target hex + 2 mutually adjacent neighbors).
+  2. **Scouting T3 — Live Spy:** Player can designate 1 distant hex (`player.liveSpyHexId`) to stay Live Vision (auto-refreshes its Intel Card each Year).
+  3. **Construction T3 — Watchtowers:** Owned/walled hexes automatically grant Live Vision of all adjacent hexes (preventing unseen Siege/army approaches).
+
+---
+
+## Wave 6 — Automated Verification & Polish (After Wave 5)
 
 ### T-006 — Engine Logic & Edge-Case Verification
 * **Owner File:** `tests/verify_engine.html`

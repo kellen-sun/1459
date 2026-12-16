@@ -63,12 +63,14 @@ Each round represents **1 Year**:
 
 ---
 
-## 5. Complementary Skill Tree (3 Branches — Depths 1, 2, and 3)
+## 5. Complementary Skill Tree (3×3 Balanced Design — Target for Wave 5)
+
+*(Note: Wave 4 implements the lean `1/2/3` core first; Wave 5 (`T-021`) expands Scouting & Construction to this finalized symmetric **3×3** tree!)*
 
 | Branch | Depth | Linked Ruin | Base (Turn 1) | Tier 1 | Tier 2 | Tier 3 |
 | :--- | :---: | :--- | :--- | :--- | :--- | :--- |
-| **🦅 Scouting** | **1** | *Ruin of the Hawk* | **On-Foot Scout** (adjacent hexes) | **Scout Bird** (`2🌾 2🪨`) — Send a flying bird anywhere on the map for Intel Cards | — | — |
-| **🏗 Construction** | **2** | *Ruin of the Mason* | **Outpost** (`+1` yield; Capital starts at Outpost level) | **Stone Walls** (`2🌾 2🪵`) — Build cheap `1🪨` hard-block directional edge walls | **Cities** (`3🪵 3🪨`) — Upgrade Outposts & your Capital to Cities (`+2` yield) | — |
+| **🦅 Scouting** | **3** | *Ruin of the Hawk* | **On-Foot Scout** (adjacent hexes) | **Scout Bird** (`2🌾 2🪨`) — Fly anywhere on the map for 1 fresh Intel Card | **Wide Sweep** (`3🌾 3🪨`) — Bird reveals a **3-hex triangle sharing a vertex** (3 mutually adjacent hexes!) | **Live Spy** (`4🌾 4🪨`) — Designate **1 distant hex** to stay Live Vision (auto-refreshes its Intel Card every Year) |
+| **🏗 Construction** | **3** | *Ruin of the Mason* | **Outpost** (`+1` yield; Capital starts at Outpost level) | **Stone Walls** (`2🌾 2🪵`) — Build cheap `1🪨` hard-block directional edge walls | **Cities** (`3🪵 3🪨`) — Upgrade Outposts & your Capital to Cities (`+2` yield) | **Watchtowers** (`4🌾 4🪵`) — Your walled/owned border hexes automatically grant **Live Vision** of adjacent hexes |
 | **⚔ Warfare** | **3** | *Ruin of Mars* | **Infantry** (`2🌾`, 1 hex/yr) | **Archers** (`2🪵 2🪨`) — Unlock Archers (`1🌾 1🪵`, shoot over walls 1 hex away) | **Cavalry** (`3🌾 3🪨`) — Unlock Cavalry (`2🌾 1🪵`, move **2 hexes/yr**) | **Siege Machine** (`4🪵 4🪨`) — Unlock Siege (`2🪵 2🪨`, smash & march through hard-block walls!) |
 
 ---
