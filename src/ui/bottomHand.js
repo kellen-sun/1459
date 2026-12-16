@@ -17,9 +17,9 @@ const BUILDING_LABEL = {
 };
 
 const RUIN_META = {
-  scouting: { emblem: '🦅', label: 'Hawk Ruin', color: '#2c7a7b' },
-  construction: { emblem: '🏗', label: 'Mason Ruin', color: '#9c6615' },
-  warfare: { emblem: '⚔', label: 'Mars Ruin', color: '#9b2226' },
+  scouting: { emblem: '🦅', label: 'Hawk', color: '#2c7a7b' },
+  construction: { emblem: '🏗', label: 'Mason', color: '#9c6615' },
+  warfare: { emblem: '⚔', label: 'Mars', color: '#9b2226' },
 };
 
 const SORT_OPTIONS = [
@@ -94,9 +94,13 @@ function getCardBadge(card) {
   if (card.relic && !card.relic.claimed) {
     const ruinMeta = RUIN_META[card.relic.branchId];
     if (ruinMeta) {
-      return { text: `${ruinMeta.emblem} ${ruinMeta.label}`, color: ruinMeta.color };
+      return {
+        text: `${ruinMeta.emblem} ${ruinMeta.label}`,
+        color: ruinMeta.color,
+        isRuin: true,
+      };
     }
-    return { text: '✦ Ruin', color: 'var(--relic-purple)' };
+    return { text: '✦ Ruin', color: 'var(--relic-purple)', isRuin: true };
   }
   if (card.isCapital) {
     const icon = card.building === 'city' ? '👑🏰' : '👑';
@@ -311,9 +315,16 @@ export function renderBottomHand(container, state, viewOptions = {}, callbacks =
       const isStale = card.observedYear < state.year;
       const hasUnclaimedRelic = Boolean(card.relic && !card.relic.claimed);
       const isActive = card.hexId === selectedHexId || card.hexId === hoveredHexId;
+      const resKey = card.resource && RESOURCE_META[card.resource] ? card.resource : 'none';
 
+      cardEl.classList.add(`res-${resKey}`);
       if (isStale) cardEl.classList.add('stale');
-      if (hasUnclaimedRelic) cardEl.classList.add('relic-card');
+      if (hasUnclaimedRelic) {
+        cardEl.classList.add('relic-card');
+        if (card.relic.branchId) {
+          cardEl.classList.add(`relic-${card.relic.branchId}`);
+        }
+      }
       if (isActive) cardEl.classList.add('active-card');
 
       const coordEl = document.createElement('div');
@@ -350,9 +361,12 @@ export function renderBottomHand(container, state, viewOptions = {}, callbacks =
       const badge = getCardBadge(card);
       if (badge) {
         const badgeEl = document.createElement('div');
-        badgeEl.className = 'card-badge';
+        badgeEl.className = badge.isRuin ? 'card-badge ruin-badge' : 'card-badge';
         badgeEl.textContent = badge.text;
         badgeEl.style.color = badge.color;
+        if (badge.isRuin) {
+          badgeEl.style.borderColor = badge.color;
+        }
         cardEl.appendChild(badgeEl);
       }
 
