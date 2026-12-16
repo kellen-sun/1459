@@ -212,6 +212,7 @@
 ## Completed & Future Backlog
 
 * **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
+* **T-028 — UI Copy & Text Cleanup Pass:** Strip overly flowery/medieval jargon (like *"Anno Domini"*, wordy banners, verbose Chronicle entries) across `gameEngine.js`, `main.js`, and modals in favor of crisp, modern, ultra-scannable strategy copy.
 * **T-014 — Online Multiplayer Backend & Client/Server/Shared Split:** Restructure into `shared/engine/`, `client/`, and `server/` (e.g., Cloudflare Workers / Durable Objects or Node `ws`) with room codes and cheat-proof server-enforced Fog of War (`getPlayerView`).
 * **T-022 — Engine Domain Modularization:** Split `src/engine/gameEngine.js` into focused domain modules (`draft.js`, `economy.js`, `combat.js`, `trade.js`, `vision.js`) so multiple engine sub-agents can work in parallel cleanly.
 * **T-023 — TypeScript Migration (Post-Rule-Stabilization):** Migrate `shared/engine/`, `client/`, and `server/` to TypeScript for end-to-end compile-time type safety once gameplay rules settle.
