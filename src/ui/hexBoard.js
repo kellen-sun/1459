@@ -4,7 +4,7 @@ import {
   hexEdgeSegment,
   hexPolygonPoints,
 } from '../engine/hex.js';
-import { getPlayerById, getTotalUnits } from '../engine/gameEngine.js';
+import { getPlayerById, getTotalUnits, hasLiveVision } from '../engine/gameEngine.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HEX_SIZE = 44;
@@ -779,13 +779,11 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
     });
 
     for (const { tile, cx, cy } of positioned) {
-      const hasLiveVision = Boolean(
-        viewer && (tile.ownerId === viewer.id || tile.unitOwnerId === viewer.id)
-      );
+      const liveVision = Boolean(viewer && hasLiveVision(state, viewer.id, tile.id));
       const intelCard =
-        !hasLiveVision && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
-      const isFog = !hasLiveVision && !intelCard;
-      const resource = hasLiveVision
+        !liveVision && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
+      const isFog = !liveVision && !intelCard;
+      const resource = liveVision
         ? tile.resource
         : intelCard
         ? intelCard.resource
@@ -839,14 +837,12 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
     });
 
     const isOwned = Boolean(viewer && tile.ownerId === viewer.id);
-    const hasLiveVision = Boolean(
-      viewer && (tile.ownerId === viewer.id || tile.unitOwnerId === viewer.id)
-    );
+    const liveVision = Boolean(viewer && hasLiveVision(state, viewer.id, tile.id));
     const intelCard =
-      !hasLiveVision && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
+      !liveVision && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
 
-    if (hasLiveVision) {
-      // Live vision: owned or troop-occupied hex renders live tile state
+    if (liveVision) {
+      // Live vision: owned, troop-occupied, Live Spy, or Watchtower-adjacent hex renders live tile state
       const liveOwner = tile.ownerId ? getPlayerById(state, tile.ownerId) : null;
       const liveUnitOwner = tile.unitOwnerId ? getPlayerById(state, tile.unitOwnerId) : null;
       renderRevealedDetails(group, cx, cy, tile, {
@@ -857,8 +853,83 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
         observedYear: state.year,
         ownerColor: liveOwner ? liveOwner.color : null,
         unitOwnerColor: liveUnitOwner ? liveUnitOwner.color : null,
-        movedThisYear: Boolean(tile.movedThisYear),
+        movedThisYear: Boolean(tile.movedThisYear && tile.unitOwnerId === viewer.id),
       });
+
+      const isLiveSpy = Boolean(viewer && viewer.liveSpyHexId === tile.id);
+      const isWatchtowerOnly =
+        !isOwned && tile.unitOwnerId !== viewer.id && !isLiveSpy;
+
+      if (isLiveSpy) {
+        // Subtle teal ring indicating active Live Spy surveillance
+        group.appendChild(
+          svgEl('polygon', {
+            points: hexPolygonPoints(cx, cy, HEX_SIZE - 2.4),
+            fill: 'none',
+            stroke: '#2c7a7b',
+            'stroke-width': 2.1,
+            'stroke-dasharray': '6 3',
+            'stroke-linejoin': 'round',
+            opacity: 0.9,
+            'pointer-events': 'none',
+          })
+        );
+        // Crisp Live Spy badge in bottom-right corner
+        group.appendChild(
+          svgEl('circle', {
+            cx: cx + 18,
+            cy: cy + 20,
+            r: 8.2,
+            fill: '#e6fffa',
+            stroke: '#2c7a7b',
+            'stroke-width': 1.4,
+            'pointer-events': 'none',
+          })
+        );
+        group.appendChild(
+          svgEl(
+            'text',
+            {
+              x: cx + 18,
+              y: cy + 20.4,
+              'text-anchor': 'middle',
+              'dominant-baseline': 'central',
+              'font-size': 9.5,
+              'pointer-events': 'none',
+            },
+            '👁'
+          )
+        );
+      } else if (isWatchtowerOnly) {
+        // Subtle muted Watchtower border-vision badge in bottom-right corner
+        group.appendChild(
+          svgEl('circle', {
+            cx: cx + 18,
+            cy: cy + 20,
+            r: 7.4,
+            fill: 'rgba(246, 239, 224, 0.88)',
+            stroke: '#78634d',
+            'stroke-width': 1.1,
+            opacity: 0.9,
+            'pointer-events': 'none',
+          })
+        );
+        group.appendChild(
+          svgEl(
+            'text',
+            {
+              x: cx + 18,
+              y: cy + 20.4,
+              'text-anchor': 'middle',
+              'dominant-baseline': 'central',
+              'font-size': 8.5,
+              opacity: 0.85,
+              'pointer-events': 'none',
+            },
+            '🔭'
+          )
+        );
+      }
     } else if (intelCard) {
       // Static Intel: strictly render ONLY from viewer.intelCards[tile.id]
       const snapshotOwner = intelCard.ownerId
