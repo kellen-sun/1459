@@ -1,25 +1,33 @@
 import {
   START_YEAR,
+  UNIT_COSTS,
   BUILD_COSTS,
   createInitialState,
   getActivePlayer,
   getPlayerById,
   getOwnedTiles,
+  getTotalUnits,
+  getWallCount,
   getScoutCost,
   draftScoutHex,
   toggleCapitalRank,
   confirmCapitalRanks,
+  claimCapitalTithe,
+  merchantExchange,
   sendScoutBird,
   unlockSkillTier,
+  buildOutpost,
   buildCity,
-  buildWall,
-  recruitArmy,
+  buildEdgeWall,
+  recruitUnit,
+  getValidMarchTargets,
+  bombardHex,
   marchArmy,
   proposeTrade,
   respondToTrade,
   endPlayerTurn,
 } from './engine/gameEngine.js';
-import { getNeighborIds } from './engine/hex.js';
+import { AXIAL_DIRS, getNeighborIds } from './engine/hex.js';
 import { hasSkill, canAfford } from './engine/skillTree.js';
 import { renderHexBoard } from './ui/hexBoard.js';
 import { renderBottomHand } from './ui/bottomHand.js';
@@ -32,6 +40,8 @@ const RESOURCE_INFO = {
   stone: { icon: '🪨', label: 'Stone' },
   none: { icon: '·', label: 'Barren' },
 };
+
+const RESOURCE_KEYS = ['food', 'wood', 'stone'];
 
 const RICHNESS_LABELS = {
   rich: 'Rich',
@@ -60,8 +70,14 @@ const ui = {
   selectedHexId: null,
   hoveredHexId: null,
   sortMode: 'newest',
+  angledView: true,
   scoutMode: false,
-  marchFromHexId: null,
+  outpostMode: false,
+  actionMode: null, // 'march' | 'bombard' | null
+  actionFromHexId: null,
+  wallEditHexId: null,
+  merchantOpen: false,
+  merchantGive: 'food',
   activeModal: 'lobby', // 'lobby' | 'trade' | 'skill' | 'victory' | null
   statusMessage: null, // { text: string, isError: boolean } | null
   hasStartedMatch: false,
@@ -100,20 +116,43 @@ function clearStatus() {
   setStatus(null);
 }
 
-function getMarchTargetIds() {
-  if (state.phase !== 'playing' || !ui.marchFromHexId) return [];
-  const fromTile = state.tiles[ui.marchFromHexId];
+function clearBoardModes() {
+  ui.scoutMode = false;
+  ui.outpostMode = false;
+  ui.actionMode = null;
+  ui.actionFromHexId = null;
+  ui.wallEditHexId = null;
+}
+
+function isAdjacentToOwned(tile, playerId) {
+  if (!tile || !playerId) return false;
+  return getNeighborIds(tile.q, tile.r, state.tiles).some(
+    (nid) => state.tiles[nid]?.ownerId === playerId
+  );
+}
+
+function getOutpostTargetIds() {
+  if (state.phase !== 'playing') return [];
   const activePlayer = getActivePlayer(state);
-  if (
-    !fromTile ||
-    !activePlayer ||
-    fromTile.ownerId !== activePlayer.id ||
-    fromTile.army <= 0 ||
-    fromTile.armyMovedThisYear
-  ) {
-    return [];
+  if (!activePlayer) return [];
+  const targets = [];
+  for (const hexId of Object.keys(activePlayer.intelCards || {})) {
+    const tile = state.tiles[hexId];
+    if (!tile || tile.ownerId) continue;
+    if (isAdjacentToOwned(tile, activePlayer.id)) {
+      targets.push(hexId);
+    }
   }
-  return getNeighborIds(fromTile.q, fromTile.r, state.tiles);
+  return targets;
+}
+
+function getActiveActionTargets() {
+  if (state.phase !== 'playing' || !ui.actionMode || !ui.actionFromHexId) {
+    return { moveTargets: [], bombardTargets: [] };
+  }
+  const activePlayer = getActivePlayer(state);
+  if (!activePlayer) return { moveTargets: [], bombardTargets: [] };
+  return getValidMarchTargets(state, activePlayer.id, ui.actionFromHexId);
 }
 
 function formatResourceSummary(resource, richness) {
@@ -126,7 +165,26 @@ function formatResourceSummary(resource, richness) {
 function formatBuildingLabel(building) {
   if (building === 'capital') return '👑 Capital';
   if (building === 'city') return '🏰 City';
+  if (building === 'outpost') return '🏠 Outpost';
   return 'None';
+}
+
+function formatWallSummary(walls) {
+  const count = getWallCount(walls);
+  if (count === 0) return '0/6 (None)';
+  const dirs = [];
+  for (let i = 0; i < 6; i++) {
+    if (walls[i]) dirs.push(AXIAL_DIRS[i].name);
+  }
+  return `${count}/6 (${dirs.join(', ')})`;
+}
+
+function formatUnitsSummary(units) {
+  const inf = units?.infantry || 0;
+  const arc = units?.archers || 0;
+  const cav = units?.cavalry || 0;
+  if (inf + arc + cav === 0) return 'None';
+  return `🛡 ${inf} · 🏹 ${arc} · 🐎 ${cav}`;
 }
 
 function startNewMatch(playerCount, privacyCurtainEnabled) {
@@ -137,8 +195,8 @@ function startNewMatch(playerCount, privacyCurtainEnabled) {
   ui.selectedHexId = null;
   ui.hoveredHexId = null;
   ui.sortMode = 'newest';
-  ui.scoutMode = false;
-  ui.marchFromHexId = null;
+  clearBoardModes();
+  ui.merchantOpen = false;
   ui.activeModal = null;
   ui.hasStartedMatch = true;
   clearStatus();
@@ -154,7 +212,34 @@ function handleConfirmCapitalRanks() {
   }
   ui.selectedHexId = null;
   ui.hoveredHexId = null;
+  clearBoardModes();
   clearStatus();
+  renderAll();
+}
+
+function handleSelectWallEdge(hexId, edgeIndex) {
+  if (state.phase !== 'playing' || state.awaitingHandoff) return;
+  const activePlayer = getActivePlayer(state);
+  if (!activePlayer) return;
+
+  const res = buildEdgeWall(state, activePlayer.id, hexId, edgeIndex);
+  if (!res.ok) {
+    setStatus(res.error || 'Could not build wall edge.', true);
+    renderPhaseBanner();
+    return;
+  }
+
+  const tile = state.tiles[hexId];
+  const dirName = AXIAL_DIRS[edgeIndex]?.name || String(edgeIndex);
+  setStatus(`Fortified ${dirName} edge of ${tile ? tile.label : hexId} (1🪨)`);
+
+  if (
+    !tile ||
+    getWallCount(tile.walls) >= 6 ||
+    !canAfford(activePlayer.resources, BUILD_COSTS.wallEdge)
+  ) {
+    ui.wallEditHexId = null;
+  }
   renderAll();
 }
 
@@ -202,6 +287,14 @@ function renderTopBar() {
 
       <button
         type="button"
+        id="btn-outpost-mode"
+        class="btn btn-dark${ui.outpostMode ? ' btn-active' : ''}"
+        title="Highlight adjacent revealed neutral hexes eligible for an Outpost (1 Food, 1 Wood)"
+        ${!isPlaying || isCurtained ? 'disabled' : ''}
+      >Expand</button>
+
+      <button
+        type="button"
         id="btn-trade-ledger"
         class="btn btn-dark${ui.activeModal === 'trade' ? ' btn-active' : ''}"
         ${isCurtained || state.phase === 'gameover' ? 'disabled' : ''}
@@ -213,6 +306,13 @@ function renderTopBar() {
         class="btn btn-dark${ui.activeModal === 'skill' ? ' btn-active' : ''}"
         ${isCurtained ? 'disabled' : ''}
       >Skill Tree</button>
+
+      <button
+        type="button"
+        id="btn-toggle-view"
+        class="btn btn-dark btn-sm${ui.angledView ? ' btn-active' : ''}"
+        title="Toggle 2.5D angled tabletop perspective or flat 2D map"
+      >${ui.angledView ? 'Tilt: 2.5D' : 'Flat: 2D'}</button>
 
       <button
         type="button"
@@ -238,9 +338,26 @@ function renderTopBar() {
 
   dom.topBar.querySelector('#btn-scout-bird')?.addEventListener('click', () => {
     if (state.phase !== 'playing' || state.awaitingHandoff) return;
-    ui.scoutMode = !ui.scoutMode;
-    ui.marchFromHexId = null;
+    const next = !ui.scoutMode;
+    clearBoardModes();
+    ui.scoutMode = next;
     clearStatus();
+    renderTopBar();
+    renderPhaseBanner();
+    renderBoard();
+    renderInspectorPanel();
+  });
+
+  dom.topBar.querySelector('#btn-outpost-mode')?.addEventListener('click', () => {
+    if (state.phase !== 'playing' || state.awaitingHandoff) return;
+    const next = !ui.outpostMode;
+    clearBoardModes();
+    ui.outpostMode = next;
+    if (next && getOutpostTargetIds().length === 0) {
+      setStatus('No adjacent revealed neutral hexes available. Send a Scout Bird first!', true);
+    } else {
+      clearStatus();
+    }
     renderTopBar();
     renderPhaseBanner();
     renderBoard();
@@ -249,20 +366,28 @@ function renderTopBar() {
 
   dom.topBar.querySelector('#btn-trade-ledger')?.addEventListener('click', () => {
     if (state.awaitingHandoff || state.phase === 'gameover') return;
-    ui.scoutMode = false;
-    ui.marchFromHexId = null;
+    clearBoardModes();
     ui.activeModal = ui.activeModal === 'trade' ? null : 'trade';
     renderTopBar();
+    renderPhaseBanner();
+    renderBoard();
     renderModal();
   });
 
   dom.topBar.querySelector('#btn-skill-tree')?.addEventListener('click', () => {
     if (state.awaitingHandoff) return;
-    ui.scoutMode = false;
-    ui.marchFromHexId = null;
+    clearBoardModes();
     ui.activeModal = ui.activeModal === 'skill' ? null : 'skill';
     renderTopBar();
+    renderPhaseBanner();
+    renderBoard();
     renderModal();
+  });
+
+  dom.topBar.querySelector('#btn-toggle-view')?.addEventListener('click', () => {
+    ui.angledView = !ui.angledView;
+    renderTopBar();
+    renderBoard();
   });
 
   dom.topBar.querySelector('#btn-toggle-curtain')?.addEventListener('click', () => {
@@ -283,8 +408,8 @@ function renderTopBar() {
     }
     ui.selectedHexId = null;
     ui.hoveredHexId = null;
-    ui.scoutMode = false;
-    ui.marchFromHexId = null;
+    clearBoardModes();
+    ui.merchantOpen = false;
     ui.activeModal = null;
     clearStatus();
     renderAll();
@@ -316,11 +441,24 @@ function renderPhaseBanner() {
   } else if (state.phase === 'playing' && activePlayer) {
     if (ui.scoutMode) {
       text = `Scout Bird Mode: Click any hex to chart fresh ${state.year} Intel (costs Food by distance)`;
-    } else if (ui.marchFromHexId) {
-      const label = state.tiles[ui.marchFromHexId]?.label || ui.marchFromHexId;
-      text = `March Mode: Click a highlighted adjacent hex to march from ${label}`;
+    } else if (ui.outpostMode) {
+      text = `Outpost Mode: Click a highlighted adjacent neutral hex to settle (1🌾 1🪵)`;
+    } else if (ui.wallEditHexId) {
+      const label = state.tiles[ui.wallEditHexId]?.label || ui.wallEditHexId;
+      text = `Fortify Mode: Click a glowing hex edge on ${label} (or compass button) to build a Stone Wall (1🪨)`;
+    } else if (ui.actionMode === 'march' && ui.actionFromHexId) {
+      const fromTile = state.tiles[ui.actionFromHexId];
+      const label = fromTile?.label || ui.actionFromHexId;
+      const hasCav = (fromTile?.units?.cavalry || 0) > 0;
+      text = hasCav
+        ? `March Mode from ${label}: Click a highlighted hex (🐎 Cavalry can raid 2 hexes!)`
+        : `March Mode from ${label}: Click a highlighted adjacent hex`;
+    } else if (ui.actionMode === 'bombard' && ui.actionFromHexId) {
+      const label = state.tiles[ui.actionFromHexId]?.label || ui.actionFromHexId;
+      text = `🏹 Bombard Mode from ${label}: Click a highlighted enemy hex to fire over walls`;
     } else {
-      text = `${activePlayer.name}'s Turn — Year ${state.year}`;
+      const titheHint = activePlayer.tithePending ? ' · 👑 Capital Tithe available (+1)' : '';
+      text = `${activePlayer.name}'s Turn — Year ${state.year}${titheHint}`;
     }
   } else if (state.phase === 'gameover') {
     const winner = getPlayerById(state, state.winnerId);
@@ -344,9 +482,12 @@ function renderBoardLegend() {
     <span class="legend-item">🌾 Food</span>
     <span class="legend-item">🪵 Wood</span>
     <span class="legend-item">🪨 Stone</span>
+    <span class="legend-item">🏠 Outpost</span>
+    <span class="legend-item">🏰 City</span>
+    <span class="legend-item">🧱 Edge Wall</span>
+    <span class="legend-item">🛡/🏹/🐎 Units</span>
     <span class="legend-item" style="color:var(--relic-purple);font-weight:700;">✦ Relic</span>
-    <span class="legend-item" style="color:var(--gold-accent);font-weight:700;">★ Roll 7 Prime</span>
-    <span class="legend-item" style="font-style:italic;">Aged = Stale Intel</span>
+    <span class="legend-item" style="color:var(--gold-accent);font-weight:700;">★ Roll 7</span>
   `;
 }
 
@@ -354,11 +495,14 @@ function renderBoardLegend() {
 function renderBoard() {
   const isCurtained = Boolean(state.awaitingHandoff && ui.activeModal !== 'lobby');
   if (isCurtained) {
+    dom.boardContainer.classList.remove('angled-view');
     dom.boardContainer.innerHTML = `<div class="veiled-message">Cartographer's Map Sealed</div>`;
     return;
   }
 
   const activePlayer = getActivePlayer(state);
+  const { moveTargets, bombardTargets } = getActiveActionTargets();
+
   renderHexBoard(
     dom.boardContainer,
     state,
@@ -366,11 +510,16 @@ function renderBoard() {
       viewerPlayerId: activePlayer ? activePlayer.id : null,
       selectedHexId: ui.selectedHexId,
       hoveredHexId: ui.hoveredHexId,
-      marchTargetIds: getMarchTargetIds(),
+      marchTargetIds: ui.actionMode === 'march' ? moveTargets : [],
+      bombardTargetIds: ui.actionMode === 'bombard' ? bombardTargets : [],
+      outpostTargetIds: ui.outpostMode ? getOutpostTargetIds() : [],
+      wallEditHexId: ui.wallEditHexId,
       scoutMode: ui.scoutMode,
+      angledView: ui.angledView,
     },
     {
       onSelectHex: handleSelectHex,
+      onSelectWallEdge: handleSelectWallEdge,
     }
   );
 }
@@ -461,10 +610,136 @@ function renderPlayersPanel() {
   `;
 }
 
+// ---------------- Inspector Sub-Widgets (Tithe & Merchant) ----------------
+function buildCapitalTitheHtml(activePlayer) {
+  if (state.phase !== 'playing' || !activePlayer || !activePlayer.tithePending) {
+    return '';
+  }
+  return `
+    <div style="background:linear-gradient(135deg, #f8edd1 0%, #efe0b8 100%);border:1.5px solid var(--gold-accent);border-radius:6px;padding:8px 9px;margin-bottom:8px;">
+      <div style="font-family:var(--font-display);font-size:0.74rem;font-weight:800;color:var(--wax-red);margin-bottom:6px;">
+        👑 Annual Capital Tithe — Choose +1:
+      </div>
+      <div style="display:flex;gap:5px;">
+        <button type="button" class="btn btn-gold btn-sm" data-tithe-res="food" style="flex:1;">🌾 Food</button>
+        <button type="button" class="btn btn-gold btn-sm" data-tithe-res="wood" style="flex:1;">🪵 Wood</button>
+        <button type="button" class="btn btn-gold btn-sm" data-tithe-res="stone" style="flex:1;">🪨 Stone</button>
+      </div>
+    </div>
+  `;
+}
+
+function buildMerchantWidgetHtml(activePlayer) {
+  if (state.phase !== 'playing' || !activePlayer) return '';
+
+  const canAny = RESOURCE_KEYS.some((k) => (activePlayer.resources?.[k] || 0) >= 3);
+  if ((activePlayer.resources?.[ui.merchantGive] || 0) < 3) {
+    const firstAvail = RESOURCE_KEYS.find((k) => (activePlayer.resources?.[k] || 0) >= 3);
+    if (firstAvail) ui.merchantGive = firstAvail;
+  }
+
+  const giveRes = ui.merchantGive;
+  const giveMeta = RESOURCE_INFO[giveRes];
+  const hasThree = (activePlayer.resources?.[giveRes] || 0) >= 3;
+
+  const bodyHtml = ui.merchantOpen
+    ? `
+      <div style="margin-top:6px;display:flex;flex-direction:column;gap:5px;">
+        <div style="display:flex;align-items:center;gap:4px;font-size:0.78rem;">
+          <span style="color:var(--ink-mid);font-weight:700;">Give 3:</span>
+          ${RESOURCE_KEYS.map((k) => {
+            const m = RESOURCE_INFO[k];
+            const count = activePlayer.resources?.[k] || 0;
+            const selected = giveRes === k;
+            return `<button type="button" class="btn btn-sm${selected ? ' btn-gold' : ''}" data-merchant-give="${k}" style="padding:2px 6px;font-size:0.7rem;" ${count < 3 ? 'disabled' : ''}>${m.icon} ${count}</button>`;
+          }).join('')}
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <span style="font-size:0.78rem;color:var(--ink-mid);font-weight:700;">Get +1:</span>
+          ${RESOURCE_KEYS.filter((k) => k !== giveRes)
+            .map((k) => {
+              const m = RESOURCE_INFO[k];
+              return `<button type="button" class="btn btn-sm btn-wax" data-merchant-get="${k}" style="flex:1;padding:3px 6px;font-size:0.7rem;" ${hasThree ? '' : 'disabled'}>3${giveMeta.icon} → +1${m.icon} ${m.label}</button>`;
+            })
+            .join('')}
+        </div>
+      </div>
+    `
+    : '';
+
+  return `
+    <div style="background:var(--parchment-bg);border:1px solid var(--parchment-edge);border-radius:5px;padding:5px 8px;margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <span style="font-family:var(--font-display);font-size:0.72rem;font-weight:700;color:var(--ink-mid);">
+          ⚖ Royal Merchant (3 → 1)
+        </span>
+        <button type="button" id="btn-toggle-merchant" class="btn btn-sm" style="padding:1px 7px;font-size:0.68rem;">
+          ${ui.merchantOpen ? 'Hide' : canAny ? 'Trade' : 'Open'}
+        </button>
+      </div>
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function bindInspectorWidgets(activePlayer) {
+  dom.inspectorPanel.querySelector('#btn-dismiss-draft-note')?.addEventListener('click', () => {
+    if (activePlayer) activePlayer.draftResultNote = null;
+    renderInspectorPanel();
+  });
+
+  dom.inspectorPanel.querySelectorAll('[data-tithe-res]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!activePlayer) return;
+      const resType = btn.getAttribute('data-tithe-res');
+      const res = claimCapitalTithe(state, activePlayer.id, resType);
+      if (!res.ok) {
+        setStatus(res.error, true);
+      } else {
+        const meta = RESOURCE_INFO[resType];
+        setStatus(`Claimed Annual Capital Tithe: +1 ${meta.icon} ${meta.label}`);
+      }
+      renderAll();
+    });
+  });
+
+  dom.inspectorPanel.querySelector('#btn-toggle-merchant')?.addEventListener('click', () => {
+    ui.merchantOpen = !ui.merchantOpen;
+    renderInspectorPanel();
+  });
+
+  dom.inspectorPanel.querySelectorAll('[data-merchant-give]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.merchantGive = btn.getAttribute('data-merchant-give');
+      renderInspectorPanel();
+    });
+  });
+
+  dom.inspectorPanel.querySelectorAll('[data-merchant-get]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!activePlayer) return;
+      const getRes = btn.getAttribute('data-merchant-get');
+      const giveRes = ui.merchantGive;
+      const res = merchantExchange(state, activePlayer.id, giveRes, getRes);
+      if (!res.ok) {
+        setStatus(res.error, true);
+      } else {
+        setStatus(
+          `Merchant Exchange: 3${RESOURCE_INFO[giveRes].icon} → +1${RESOURCE_INFO[getRes].icon} ${RESOURCE_INFO[getRes].label}`
+        );
+      }
+      renderAll();
+    });
+  });
+}
+
 // ---------------- Right Side Panel: Hex Inspector ----------------
 function renderInspectorPanel() {
   const isCurtained = Boolean(state.awaitingHandoff && ui.activeModal !== 'lobby');
   const activePlayer = getActivePlayer(state);
+
+  dom.inspectorPanel.style.maxHeight = '62%';
+  dom.inspectorPanel.style.overflowY = 'auto';
 
   if (isCurtained) {
     dom.inspectorPanel.innerHTML = `
@@ -525,6 +800,9 @@ function renderInspectorPanel() {
     return;
   }
 
+  const titheHtml = buildCapitalTitheHtml(activePlayer);
+  const merchantHtml = buildMerchantWidgetHtml(activePlayer);
+
   const draftNoticeHtml =
     state.phase === 'playing' && activePlayer && activePlayer.draftResultNote
       ? `
@@ -538,12 +816,7 @@ function renderInspectorPanel() {
       `
       : '';
 
-  const bindDraftNoticeDismiss = () => {
-    dom.inspectorPanel.querySelector('#btn-dismiss-draft-note')?.addEventListener('click', () => {
-      if (activePlayer) activePlayer.draftResultNote = null;
-      renderInspectorPanel();
-    });
-  };
+  const topWidgetsHtml = `${titheHtml}${draftNoticeHtml}${merchantHtml}`;
 
   const tile = ui.selectedHexId ? state.tiles[ui.selectedHexId] : null;
   if (!tile || !activePlayer) {
@@ -552,11 +825,11 @@ function renderInspectorPanel() {
       prompt = 'Turn 0 Draft: Click 5 shrouded hexes on the map to chart your opening Intel.';
     }
     dom.inspectorPanel.innerHTML = `
-      ${draftNoticeHtml}
+      ${topWidgetsHtml}
       <div class="panel-title"><span>Hex Inspector</span></div>
       <div class="inspector-hint">${escapeHtml(prompt)}</div>
     `;
-    bindDraftNoticeDismiss();
+    bindInspectorWidgets(activePlayer);
     return;
   }
 
@@ -569,65 +842,125 @@ function renderInspectorPanel() {
       tile.diceNumber != null
         ? `${tile.diceNumber}${tile.diceNumber === 7 ? ' ★ Prime' : ''}`
         : '—';
-    const wallText = tile.hasWall ? 'Walled 🧱 (+2 Def)' : 'None';
-    const armyText = `⚔ ${tile.army}${tile.armyMovedThisYear ? ' (Moved)' : ''}`;
+    const wallCount = getWallCount(tile.walls);
+    const wallText = formatWallSummary(tile.walls);
+    const totalUnits = getTotalUnits(tile.units);
+    const units = tile.units || { infantry: 0, archers: 0, cavalry: 0 };
     const relicRow = tile.relic
-      ? `<div><strong>Relic:</strong> ${escapeHtml(tile.relic.name)} (${tile.relic.claimed ? 'Claimed' : 'Unclaimed'})</div>`
+      ? `<div style="grid-column:1 / -1;"><strong>Relic:</strong> ${escapeHtml(tile.relic.name)} (${tile.relic.claimed ? 'Claimed' : 'Unclaimed'})</div>`
       : '';
 
-    const recruitGain = hasSkill(activePlayer, 'warfare', 1) ? 2 : 1;
-    const canRecruit = isPlaying && canAfford(activePlayer.resources, BUILD_COSTS.army);
-    const canMarch = isPlaying && tile.army > 0 && !tile.armyMovedThisYear;
-    const isMarchingFromHere = ui.marchFromHexId === tile.id;
-
     const hasEcon1 = hasSkill(activePlayer, 'economy', 1);
-    const canBuildCity =
+    const hasFort1 = hasSkill(activePlayer, 'fortification', 1);
+    const hasWar1 = hasSkill(activePlayer, 'warfare', 1);
+    const hasWar2 = hasSkill(activePlayer, 'warfare', 2);
+
+    const canRecruitInf = isPlaying && canAfford(activePlayer.resources, UNIT_COSTS.infantry);
+    const canRecruitArc =
+      isPlaying && hasWar1 && canAfford(activePlayer.resources, UNIT_COSTS.archers);
+    const canRecruitCav =
+      isPlaying && hasWar2 && canAfford(activePlayer.resources, UNIT_COSTS.cavalry);
+
+    const { moveTargets, bombardTargets } = isPlaying
+      ? getValidMarchTargets(state, activePlayer.id, tile.id)
+      : { moveTargets: [], bombardTargets: [] };
+
+    const canMarch = isPlaying && totalUnits > 0 && !tile.movedThisYear && moveTargets.length > 0;
+    const canBombard =
+      isPlaying && (units.archers || 0) > 0 && !tile.bombardedThisYear && bombardTargets.length > 0;
+
+    const isMarchingFromHere = ui.actionMode === 'march' && ui.actionFromHexId === tile.id;
+    const isBombardingFromHere = ui.actionMode === 'bombard' && ui.actionFromHexId === tile.id;
+    const isWallEditingHere = ui.wallEditHexId === tile.id;
+
+    const canUpgradeCity = tile.building !== 'city' && tile.building !== 'capital';
+    const canBuildCityNow =
       isPlaying &&
-      !tile.building &&
+      canUpgradeCity &&
       hasEcon1 &&
       canAfford(activePlayer.resources, BUILD_COSTS.city);
 
-    const hasFort1 = hasSkill(activePlayer, 'fortification', 1);
-    const canBuildWall =
+    const canBuildWallNow =
       isPlaying &&
-      !tile.hasWall &&
+      wallCount < 6 &&
       hasFort1 &&
-      canAfford(activePlayer.resources, BUILD_COSTS.wall);
+      canAfford(activePlayer.resources, BUILD_COSTS.wallEdge);
+
+    const compassHtml =
+      isPlaying && isWallEditingHere
+        ? `
+          <div style="margin-top:6px;padding:6px 7px;border-radius:5px;background:var(--parchment-bg);border:1px solid var(--gold-accent);">
+            <div style="font-family:var(--font-display);font-size:0.7rem;color:var(--ink-mid);margin-bottom:5px;">
+              Click glowing SVG edge or pick compass side (1🪨):
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(6, 1fr);gap:4px;">
+              ${AXIAL_DIRS.map((d, idx) => {
+                const built = Boolean(tile.walls?.[idx]);
+                const disabled = built || !canAfford(activePlayer.resources, BUILD_COSTS.wallEdge);
+                return `<button type="button" class="btn btn-sm${built ? '' : ' btn-gold'}" data-wall-edge="${idx}" style="padding:3px 2px;font-size:0.68rem;" ${disabled ? 'disabled' : ''}>${built ? '🧱' : d.name}</button>`;
+              }).join('')}
+            </div>
+          </div>
+        `
+        : '';
 
     const hints = [];
-    if (isPlaying && !tile.building && !hasEcon1) {
-      hints.push('Unlock Economy Tier 1 (Settlers Charter) to build Cities.');
+    if (isPlaying && canUpgradeCity && !hasEcon1) {
+      hints.push('Economy T1 unlocks Cities.');
     }
-    if (isPlaying && !tile.hasWall && !hasFort1) {
-      hints.push('Unlock Fortification Tier 1 (Stone Walls) to build Walls.');
+    if (isPlaying && wallCount < 6 && !hasFort1) {
+      hints.push('Fortification T1 unlocks Edge Walls.');
+    }
+    if (isPlaying && !hasWar1) {
+      hints.push('Warfare T1 unlocks Archers.');
+    } else if (isPlaying && !hasWar2) {
+      hints.push('Warfare T2 unlocks Cavalry.');
     }
 
     const actionsHtml = isPlaying
       ? `
         <div class="inspector-actions">
-          <button type="button" class="btn btn-sm btn-gold" id="act-recruit" ${canRecruit ? '' : 'disabled'}>
-            Recruit (+${recruitGain} Army, 2 Food)
+          <button type="button" class="btn btn-sm btn-gold" data-recruit="infantry" ${canRecruitInf ? '' : 'disabled'}>
+            +1 🛡 Infantry (2🌾)
           </button>
-          <button type="button" class="btn btn-sm btn-wax${isMarchingFromHere ? ' btn-active' : ''}" id="act-march" ${canMarch ? '' : 'disabled'}>
-            ${isMarchingFromHere ? 'Cancel March' : 'March Army'}
+          <button type="button" class="btn btn-sm btn-gold" data-recruit="archers" ${canRecruitArc ? '' : 'disabled'} title="${hasWar1 ? 'Archers can bombard over walls' : 'Unlock Warfare Tier 1 (Archery Ranges)'}">
+            +1 🏹 Archers (1🌾 1🪵)${hasWar1 ? '' : ' 🔒'}
+          </button>
+          <button type="button" class="btn btn-sm btn-gold" data-recruit="cavalry" ${canRecruitCav ? '' : 'disabled'} title="${hasWar2 ? 'Cavalry march 2 hexes & flank' : 'Unlock Warfare Tier 2 (Cavalry Stables)'}">
+            +1 🐎 Cavalry (2🌾 1🪵)${hasWar2 ? '' : ' 🔒'}
+          </button>
+        </div>
+
+        <div class="inspector-actions">
+          <button type="button" class="btn btn-sm btn-wax${isMarchingFromHere ? ' btn-active' : ''}" id="act-march" ${canMarch || isMarchingFromHere ? '' : 'disabled'}>
+            ${isMarchingFromHere ? 'Cancel March' : 'March Units'}
+          </button>
+          <button type="button" class="btn btn-sm btn-wax${isBombardingFromHere ? ' btn-active' : ''}" id="act-bombard" ${canBombard || isBombardingFromHere ? '' : 'disabled'} title="Archers fire over walls at adjacent enemy hexes">
+            ${isBombardingFromHere ? 'Cancel Volley' : '🏹 Bombard Over Walls'}
           </button>
           ${
-            !tile.building
-              ? `<button type="button" class="btn btn-sm" id="act-city" ${canBuildCity ? '' : 'disabled'}>Build City (2W, 2S)</button>`
+            canUpgradeCity
+              ? `<button type="button" class="btn btn-sm" id="act-city" ${canBuildCityNow ? '' : 'disabled'}>Upgrade to City (2🪵 2🪨)${hasEcon1 ? '' : ' 🔒'}</button>`
               : ''
           }
           ${
-            !tile.hasWall
-              ? `<button type="button" class="btn btn-sm" id="act-wall" ${canBuildWall ? '' : 'disabled'}>Build Wall (2S)</button>`
+            wallCount < 6
+              ? `<button type="button" class="btn btn-sm${isWallEditingHere ? ' btn-gold btn-active' : ''}" id="act-wall-edge" ${canBuildWallNow || isWallEditingHere ? '' : 'disabled'}>${isWallEditingHere ? 'Done Walling' : `🧱 Build Wall Edge (1🪨)${hasFort1 ? '' : ' 🔒'}`}</button>`
               : ''
           }
         </div>
+        ${compassHtml}
         ${hints.length > 0 ? `<div class="inspector-hint">${escapeHtml(hints.join(' '))}</div>` : ''}
       `
       : '';
 
+    const statusTags = [];
+    if (tile.movedThisYear) statusTags.push('Marched');
+    if (tile.bombardedThisYear) statusTags.push('Fired');
+    const unitStatusSuffix = statusTags.length > 0 ? ` (${statusTags.join(', ')})` : '';
+
     dom.inspectorPanel.innerHTML = `
-      ${draftNoticeHtml}
+      ${topWidgetsHtml}
       <div class="panel-title">
         <span>Hex ${escapeHtml(tile.label)}</span>
         <span style="color:${escapeHtml(activePlayer.color)};">Owned · Live</span>
@@ -636,24 +969,47 @@ function renderInspectorPanel() {
         <div><strong>Terrain:</strong> ${escapeHtml(formatResourceSummary(tile.resource, tile.richness))}</div>
         <div><strong>Roll:</strong> ${escapeHtml(rollText)}</div>
         <div><strong>Settlement:</strong> ${escapeHtml(formatBuildingLabel(tile.building))}</div>
-        <div><strong>Wall:</strong> ${escapeHtml(wallText)}</div>
-        <div><strong>Army:</strong> ${escapeHtml(armyText)}</div>
+        <div><strong>Walls:</strong> 🧱 ${escapeHtml(wallText)}</div>
+        <div style="grid-column:1 / -1;">
+          <strong>Units:</strong> 🛡 ${units.infantry || 0} · 🏹 ${units.archers || 0} · 🐎 ${units.cavalry || 0}${escapeHtml(unitStatusSuffix)}
+        </div>
         ${relicRow}
       </div>
       ${actionsHtml}
     `;
-    bindDraftNoticeDismiss();
+    bindInspectorWidgets(activePlayer);
 
-    dom.inspectorPanel.querySelector('#act-recruit')?.addEventListener('click', () => {
-      const res = recruitArmy(state, activePlayer.id, tile.id);
-      if (!res.ok) setStatus(res.error, true);
-      else clearStatus();
-      renderAll();
+    dom.inspectorPanel.querySelectorAll('[data-recruit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const unitType = btn.getAttribute('data-recruit');
+        const res = recruitUnit(state, activePlayer.id, tile.id, unitType);
+        if (!res.ok) setStatus(res.error, true);
+        else clearStatus();
+        renderAll();
+      });
     });
 
     dom.inspectorPanel.querySelector('#act-march')?.addEventListener('click', () => {
-      ui.scoutMode = false;
-      ui.marchFromHexId = ui.marchFromHexId === tile.id ? null : tile.id;
+      const wasActive = ui.actionMode === 'march' && ui.actionFromHexId === tile.id;
+      clearBoardModes();
+      if (!wasActive) {
+        ui.actionMode = 'march';
+        ui.actionFromHexId = tile.id;
+      }
+      clearStatus();
+      renderTopBar();
+      renderPhaseBanner();
+      renderBoard();
+      renderInspectorPanel();
+    });
+
+    dom.inspectorPanel.querySelector('#act-bombard')?.addEventListener('click', () => {
+      const wasActive = ui.actionMode === 'bombard' && ui.actionFromHexId === tile.id;
+      clearBoardModes();
+      if (!wasActive) {
+        ui.actionMode = 'bombard';
+        ui.actionFromHexId = tile.id;
+      }
       clearStatus();
       renderTopBar();
       renderPhaseBanner();
@@ -668,11 +1024,24 @@ function renderInspectorPanel() {
       renderAll();
     });
 
-    dom.inspectorPanel.querySelector('#act-wall')?.addEventListener('click', () => {
-      const res = buildWall(state, activePlayer.id, tile.id);
-      if (!res.ok) setStatus(res.error, true);
-      else clearStatus();
-      renderAll();
+    dom.inspectorPanel.querySelector('#act-wall-edge')?.addEventListener('click', () => {
+      const wasActive = ui.wallEditHexId === tile.id;
+      clearBoardModes();
+      if (!wasActive) {
+        ui.wallEditHexId = tile.id;
+      }
+      clearStatus();
+      renderTopBar();
+      renderPhaseBanner();
+      renderBoard();
+      renderInspectorPanel();
+    });
+
+    dom.inspectorPanel.querySelectorAll('[data-wall-edge]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const edgeIdx = Number(btn.getAttribute('data-wall-edge'));
+        handleSelectWallEdge(tile.id, edgeIdx);
+      });
     });
     return;
   }
@@ -682,11 +1051,24 @@ function renderInspectorPanel() {
   const scoutCost = isPlaying ? getScoutCost(state, activePlayer.id, tile.id) : null;
   const canScout = isPlaying && activePlayer.resources.food >= scoutCost;
 
-  const scoutBtnHtml = isPlaying
+  // Outpost eligibility: revealed neutral hex adjacent to owned territory
+  const canBuildOutpostHere =
+    isPlaying &&
+    Boolean(card) &&
+    !tile.ownerId &&
+    isAdjacentToOwned(tile, activePlayer.id);
+  const canAffordOutpost = canAfford(activePlayer.resources, BUILD_COSTS.outpost);
+
+  const actionBtnsHtml = isPlaying
     ? `
       <div class="inspector-actions">
+        ${
+          canBuildOutpostHere
+            ? `<button type="button" class="btn btn-sm btn-wax" id="act-build-outpost" ${canAffordOutpost ? '' : 'disabled'}>🏠 Build Outpost (1🌾 1🪵)</button>`
+            : ''
+        }
         <button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" ${canScout ? '' : 'disabled'}>
-          Send Scout Bird (${scoutCost} Food)
+          Send Scout Bird (${scoutCost} 🌾)
         </button>
       </div>
     `
@@ -700,11 +1082,11 @@ function renderInspectorPanel() {
         ? `${card.diceNumber}${card.diceNumber === 7 ? ' ★ Prime' : ''}`
         : '—';
     const relicRow = card.relic
-      ? `<div><strong>Relic:</strong> ${escapeHtml(card.relic.name)} (${card.relic.claimed ? 'Claimed' : 'Unclaimed'})</div>`
+      ? `<div style="grid-column:1 / -1;"><strong>Relic:</strong> ${escapeHtml(card.relic.name)} (${card.relic.claimed ? 'Claimed' : 'Unclaimed'})</div>`
       : '';
 
     dom.inspectorPanel.innerHTML = `
-      ${draftNoticeHtml}
+      ${topWidgetsHtml}
       <div class="panel-title">
         <span>Hex ${escapeHtml(card.label)}</span>
         <span>Intel Card</span>
@@ -717,27 +1099,38 @@ function renderInspectorPanel() {
         <div><strong>Roll:</strong> ${escapeHtml(rollText)}</div>
         <div><strong>House:</strong> ${escapeHtml(snapOwner ? snapOwner.name : 'Unclaimed')}</div>
         <div><strong>Settlement:</strong> ${escapeHtml(formatBuildingLabel(card.building))}</div>
-        <div><strong>Wall:</strong> ${card.hasWall ? 'Walled 🧱' : 'None'}</div>
-        <div><strong>Army:</strong> ⚔ ${card.army || 0}</div>
+        <div><strong>Walls:</strong> 🧱 ${escapeHtml(formatWallSummary(card.walls))}</div>
+        <div><strong>Units:</strong> ${escapeHtml(formatUnitsSummary(card.units))}</div>
         ${relicRow}
       </div>
-      ${scoutBtnHtml}
+      ${actionBtnsHtml}
     `;
   } else {
     dom.inspectorPanel.innerHTML = `
-      ${draftNoticeHtml}
+      ${topWidgetsHtml}
       <div class="panel-title">
         <span>Hex ${escapeHtml(tile.label)}</span>
         <span>Shrouded</span>
       </div>
       <div style="font-weight:700;color:var(--ink-mid);margin-bottom:4px;">Uncharted Fog</div>
       <div class="inspector-hint" style="margin-top:0;">
-        No cartographer's record exists for ${escapeHtml(tile.label)}. Dispatch a Scout Bird or march troops adjacent to reveal it.
+        No cartographer's record exists for ${escapeHtml(tile.label)}. Dispatch a Scout Bird or march troops into it to chart it.
       </div>
-      ${scoutBtnHtml}
+      ${actionBtnsHtml}
     `;
   }
-  bindDraftNoticeDismiss();
+  bindInspectorWidgets(activePlayer);
+
+  dom.inspectorPanel.querySelector('#act-build-outpost')?.addEventListener('click', () => {
+    const res = buildOutpost(state, activePlayer.id, tile.id);
+    if (!res.ok) {
+      setStatus(res.error, true);
+    } else {
+      ui.outpostMode = false;
+      setStatus(`Established Outpost at ${tile.label}!`);
+    }
+    renderAll();
+  });
 
   dom.inspectorPanel.querySelector('#act-scout-hex')?.addEventListener('click', () => {
     const res = sendScoutBird(state, activePlayer.id, tile.id);
@@ -814,11 +1207,29 @@ function handleSelectHex(hexId) {
       return;
     }
 
-    if (ui.marchFromHexId) {
-      const marchTargets = getMarchTargetIds();
-      if (marchTargets.includes(hexId)) {
-        const res = marchArmy(state, activePlayer.id, ui.marchFromHexId, hexId);
-        ui.marchFromHexId = null;
+    if (ui.outpostMode) {
+      const outpostTargets = getOutpostTargetIds();
+      if (outpostTargets.includes(hexId)) {
+        const res = buildOutpost(state, activePlayer.id, hexId);
+        ui.outpostMode = false;
+        if (!res.ok) {
+          setStatus(res.error, true);
+        } else {
+          ui.selectedHexId = hexId;
+          setStatus(`Established Outpost at ${state.tiles[hexId]?.label || hexId}!`);
+        }
+        renderAll();
+        return;
+      }
+      ui.outpostMode = false;
+    }
+
+    if (ui.actionMode === 'march' && ui.actionFromHexId) {
+      const { moveTargets } = getActiveActionTargets();
+      if (moveTargets.includes(hexId)) {
+        const res = marchArmy(state, activePlayer.id, ui.actionFromHexId, hexId);
+        ui.actionMode = null;
+        ui.actionFromHexId = null;
         if (!res.ok) {
           setStatus(res.error, true);
         } else {
@@ -835,8 +1246,31 @@ function handleSelectHex(hexId) {
         renderAll();
         return;
       }
-      // Clicked non-adjacent hex: cancel march and select clicked hex
-      ui.marchFromHexId = null;
+      ui.actionMode = null;
+      ui.actionFromHexId = null;
+    }
+
+    if (ui.actionMode === 'bombard' && ui.actionFromHexId) {
+      const { bombardTargets } = getActiveActionTargets();
+      if (bombardTargets.includes(hexId)) {
+        const res = bombardHex(state, activePlayer.id, ui.actionFromHexId, hexId);
+        ui.actionMode = null;
+        ui.actionFromHexId = null;
+        if (!res.ok) {
+          setStatus(res.error, true);
+        } else {
+          ui.selectedHexId = hexId;
+          setStatus(res.summary || 'Archer volley fired!', !res.hit);
+        }
+        renderAll();
+        return;
+      }
+      ui.actionMode = null;
+      ui.actionFromHexId = null;
+    }
+
+    if (ui.wallEditHexId && ui.wallEditHexId !== hexId) {
+      ui.wallEditHexId = null;
     }
 
     ui.selectedHexId = hexId;
@@ -897,9 +1331,9 @@ function renderLobbyModal() {
 
         <div class="lobby-summary">
           <strong>The Cartographer's Frontier:</strong> Every hex begins shrouded in parchment fog.
-          Chart 5 opening hexes, secretly rank your top 3 Capitals, dispatch Scout Birds for static year-stamped
-          Hexagon Intel Cards, strike truthful trades in the Ledger, master the 4-branch Skill Tree
-          (or seize hidden Branch Relics), and become the Last House Standing.
+          Chart 5 opening hexes, secretly rank your top 3 Capitals, settle Outposts, fortify individual hex walls,
+          command Infantry, Archers (shoot over walls), &amp; Cavalry (2-hex raids), trade static Intel Cards in the Ledger,
+          and become the Last House Standing.
         </div>
 
         <div class="lobby-footer">
@@ -1136,9 +1570,8 @@ window.addEventListener('keydown', (e) => {
   } else if (ui.activeModal === 'lobby' && ui.hasStartedMatch) {
     ui.activeModal = null;
     renderModal();
-  } else if (ui.scoutMode || ui.marchFromHexId) {
-    ui.scoutMode = false;
-    ui.marchFromHexId = null;
+  } else if (ui.scoutMode || ui.outpostMode || ui.actionMode || ui.wallEditHexId) {
+    clearBoardModes();
     renderTopBar();
     renderPhaseBanner();
     renderBoard();
