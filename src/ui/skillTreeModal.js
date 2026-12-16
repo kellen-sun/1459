@@ -13,10 +13,9 @@ const RESOURCE_META = [
 ];
 
 const BRANCH_ICONS = {
-  economy: '🌾',
-  fortification: '🧱',
+  scouting: '🦅',
+  construction: '🏗',
   warfare: '⚔',
-  falconry: '🦅',
 };
 
 function escapeHtml(text) {
@@ -37,7 +36,7 @@ function renderCostBadges(cost) {
 }
 
 /**
- * Renders the 4-branch Complementary Skill Tree & Relics modal into `container`.
+ * Renders the 3-branch Asymmetric Skill Tree & Ancient Ruins modal into `container`.
  *
  * @param {HTMLElement} container
  * @param {object} state
@@ -71,13 +70,25 @@ export function renderSkillTreeModal(container, state, viewOptions = {}, callbac
 
   const branchesHtml = BRANCH_LIST.map((branch) => {
     const branchIcon = BRANCH_ICONS[branch.id] || '✦';
+    const depth = branch.tiers.length;
     const relicClaimed =
       relicsClaimed.includes(branch.relicName) || relicsClaimed.includes(branch.relicId);
     const nextNode = getNextTierNode(player, branch.id);
 
-    const relicBadgeHtml = relicClaimed
-      ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:12px;font-family:var(--font-body);font-size:0.76rem;font-weight:700;background:linear-gradient(135deg, rgba(107,59,130,0.16), rgba(224,176,67,0.22));color:var(--relic-purple);border:1px solid var(--gold-accent);white-space:nowrap;">✦ ${escapeHtml(branch.relicName)} Claimed</span>`
-      : `<span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:12px;font-family:var(--font-body);font-size:0.74rem;font-weight:600;background:rgba(120,99,77,0.1);color:var(--ink-muted);border:1px solid var(--parchment-edge);white-space:nowrap;">Relic: ${escapeHtml(branch.relicName)}</span>`;
+    const depthPillHtml = `<span style="display:inline-flex;align-items:center;padding:2px 7px;border-radius:10px;font-family:var(--font-display);font-size:0.68rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;background:rgba(37,28,21,0.1);color:var(--ink-mid);border:1px solid var(--parchment-edge);white-space:nowrap;">Depth ${depth}</span>`;
+
+    const ruinBadgeHtml = relicClaimed
+      ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:12px;font-family:var(--font-body);font-size:0.75rem;font-weight:700;background:linear-gradient(135deg, rgba(107,59,130,0.16), rgba(224,176,67,0.22));color:var(--relic-purple);border:1px solid var(--gold-accent);white-space:nowrap;">✦ ${escapeHtml(branch.relicName)} Claimed</span>`
+      : `<span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:12px;font-family:var(--font-body);font-size:0.74rem;font-weight:600;background:rgba(120,99,77,0.1);color:var(--ink-muted);border:1px solid var(--parchment-edge);white-space:nowrap;">Ruin: ${escapeHtml(branch.relicName)}</span>`;
+
+    const baseStripHtml = branch.baseDesc
+      ? `
+        <div style="margin-bottom:10px;padding:7px 9px;border-radius:4px;background:rgba(184,135,42,0.12);border:1px solid rgba(184,135,42,0.42);font-size:0.8rem;line-height:1.35;color:var(--ink-dark);">
+          <div style="font-family:var(--font-display);font-size:0.66rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--gold-accent);margin-bottom:2px;">Turn 1 Base</div>
+          <div><strong>Base:</strong> ${escapeHtml(branch.baseDesc)}</div>
+        </div>
+      `
+      : '';
 
     const tiersHtml = branch.tiers
       .map((tier) => {
@@ -96,17 +107,19 @@ export function renderSkillTreeModal(container, state, viewOptions = {}, callbac
         }
 
         return `
-          <div class="skill-tier${unlocked ? ' unlocked' : ''}">
-            <div style="min-width:0;flex:1;">
+          <div class="skill-tier${unlocked ? ' unlocked' : ''}" style="flex-direction:column;align-items:stretch;gap:6px;">
+            <div style="min-width:0;">
               <div class="skill-tier-name">Tier ${tier.tier} · ${escapeHtml(tier.name)}</div>
               <div class="skill-tier-desc">${escapeHtml(tier.desc)}</div>
-              <div style="margin-top:4px;font-size:0.78rem;display:flex;align-items:center;flex-wrap:wrap;gap:2px;">
-                <span style="color:var(--ink-muted);margin-right:4px;">Cost:</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed rgba(120,99,77,0.22);">
+              <div style="font-size:0.76rem;display:flex;align-items:center;flex-wrap:wrap;gap:2px;">
+                <span style="color:var(--ink-muted);margin-right:3px;">Cost:</span>
                 ${renderCostBadges(tier.cost)}
               </div>
-            </div>
-            <div style="flex:0 0 auto;margin-left:6px;">
-              ${actionHtml}
+              <div style="flex:0 0 auto;">
+                ${actionHtml}
+              </div>
             </div>
           </div>
         `;
@@ -114,26 +127,32 @@ export function renderSkillTreeModal(container, state, viewOptions = {}, callbac
       .join('');
 
     return `
-      <section class="skill-branch" data-branch-id="${escapeHtml(branch.id)}">
-        <div class="skill-branch-header" style="gap:8px;flex-wrap:wrap;align-items:flex-start;">
-          <div>
+      <section class="skill-branch" data-branch-id="${escapeHtml(branch.id)}" style="min-width:0;display:flex;flex-direction:column;">
+        <div class="skill-branch-header" style="flex-direction:column;align-items:stretch;gap:6px;margin-bottom:10px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
             <div style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--ink-dark);">
               <span aria-hidden="true">${branchIcon}</span>
               <span>${escapeHtml(branch.name)}</span>
             </div>
-            <div style="font-family:var(--font-body);font-size:0.78rem;color:var(--ink-muted);margin-top:1px;">Costs: ${escapeHtml(branch.costTheme)}</div>
+            ${depthPillHtml}
           </div>
-          ${relicBadgeHtml}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+            ${ruinBadgeHtml}
+            <span style="font-family:var(--font-body);font-size:0.74rem;color:var(--ink-muted);">${escapeHtml(branch.costTheme)}</span>
+          </div>
         </div>
-        ${tiersHtml}
+        ${baseStripHtml}
+        <div>
+          ${tiersHtml}
+        </div>
       </section>
     `;
   }).join('');
 
   container.innerHTML = `
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Royal Academy — Complementary Skill Tree">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Royal Academy — Skill Tree" style="width:min(1040px, 96vw);">
       <div class="modal-header">
-        <span>Royal Academy — Complementary Skill Tree</span>
+        <span>Royal Academy — Skill Tree</span>
         <button type="button" class="btn btn-dark btn-sm" data-modal-close>Close</button>
       </div>
       <div class="modal-body">
@@ -146,11 +165,11 @@ export function renderSkillTreeModal(container, state, viewOptions = {}, callbac
             ${stockpileHtml}
           </div>
           <div style="font-size:0.84rem;color:var(--ink-mid);line-height:1.4;flex:1 1 340px;">
-            <strong>Unit Unlocks:</strong> Infantry available Turn 1; Archers shoot over walls; Cavalry move 2 hexes · <strong>Branch Relics:</strong> Claim a map Relic to unlock its entire branch for free.
+            <strong>Asymmetric Branches:</strong> Every branch begins with a Turn 1 Base ability and scales to Depth 1–3 · <strong>Ancient Ruins:</strong> Claim a map Ruin to unlock its entire branch for free.
           </div>
         </div>
         <div class="trade-feedback" data-skill-feedback style="display:none;margin-top:0;margin-bottom:12px;"></div>
-        <div class="skill-grid">
+        <div class="skill-grid" style="grid-template-columns: repeat(3, 1fr);">
           ${branchesHtml}
         </div>
       </div>
