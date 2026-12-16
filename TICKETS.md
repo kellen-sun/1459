@@ -12,11 +12,9 @@
 
 ---
 
-## Wave 1 — Parallel UI Modules (4 Concurrent Sub-Agents)
+## Wave 1 — Parallel UI Modules (`DONE` — all 4 merged into `main`)
 
-All 4 tickets below can run **simultaneously** with zero file overlap.
-
-### T-001 — Interactive 61-Hex Cartographer Board
+### T-001 — Interactive 61-Hex Cartographer Board (`DONE` — commit `2d032d4`, merged `422aed4`)
 * **Owner File:** `src/ui/hexBoard.js`
 * **Scope:**
   * Render the 61-hex SVG board strictly through the active player's fog-of-war lens:
@@ -30,7 +28,7 @@ All 4 tickets below can run **simultaneously** with zero file overlap.
   * Clicking any hex fires `onSelectHex(hexId)`.
   * Scales cleanly inside the center viewport without scrollbars.
 
-### T-002 — Bottom Resource & Hexagon Intel Card Hand
+### T-002 — Bottom Resource & Hexagon Intel Card Hand (`DONE` — commit `a1c7af8`, merged `803aca0`)
 * **Owner File:** `src/ui/bottomHand.js`
 * **Scope:**
   * Left block: Active player's **Food**, **Wood**, and **Stone** stockpiles with clear icons and counts.
@@ -44,7 +42,7 @@ All 4 tickets below can run **simultaneously** with zero file overlap.
   * Cards update immediately when scouting, marching, or accepting a trade.
   * Hover-to-highlight syncs smoothly with `hexBoard.js`.
 
-### T-003 — Truthful Trade Ledger Modal
+### T-003 — Truthful Trade Ledger Modal (`DONE` — commit `a2d7389`, merged `10e2354`)
 * **Owner File:** `src/ui/tradeModal.js`
 * **Scope:**
   * Two sections inside the modal:
@@ -56,7 +54,7 @@ All 4 tickets below can run **simultaneously** with zero file overlap.
   * Offered Intel Card contents remain completely hidden until accepted.
   * Accepting a trade transfers the exact static snapshot cards and resources truthfully.
 
-### T-004 — Complementary Skill Tree & Relics Modal
+### T-004 — Complementary Skill Tree & Relics Modal (`DONE` — commit `8dd6a22`, merged `4f59286`)
 * **Owner File:** `src/ui/skillTreeModal.js`
 * **Scope:**
   * Displays all 4 complementary branches (*Agronomy & Cities*, *Fortification*, *Warfare*, *Falconry & Intel*) in a 2×2 parchment grid.
