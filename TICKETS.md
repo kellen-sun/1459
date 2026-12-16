@@ -212,7 +212,10 @@
 ## Completed & Future Backlog
 
 * **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
-* **T-028 — UI Copy & Text Cleanup Pass:** Keep *"Anno Domini 1459"*, while trimming fluffier prose (like *"4 Houses embark into the shrouded frontier"*, wordy banners, verbose Chronicle entries) across `gameEngine.js`, `main.js`, and modals in favor of crisp, scannable copy.
+* **T-028 — UI Copy, SVG Dice Pips & Top-Bar Clarity Pass:**
+  * Render actual **SVG dice faces with dot pips** (1–6) in the top-left instead of plain digits.
+  * Rename ambiguous top-bar buttons to crystal-clear labels with hover tooltips: `Expand` → `Build Outpost`, `Trade Ledger` → `Trade`, `Curtain: On/Off` → `Pass-Screen: On/Off` (explaining hotseat privacy screen on turn hand-off), `Scout (On-Foot)` → `Scout`.
+  * Keep *"Anno Domini 1459"*, while trimming fluffier frontier prose across `gameEngine.js`, `main.js`, and modals for crisp, scannable copy.
 * **T-014 — Online Multiplayer Backend & Client/Server/Shared Split:** Restructure into `shared/engine/`, `client/`, and `server/` (e.g., Cloudflare Workers / Durable Objects or Node `ws`) with room codes and cheat-proof server-enforced Fog of War (`getPlayerView`).
 * **T-022 — Engine Domain Modularization:** Split `src/engine/gameEngine.js` into focused domain modules (`draft.js`, `economy.js`, `combat.js`, `trade.js`, `vision.js`) so multiple engine sub-agents can work in parallel cleanly.
 * **T-023 — TypeScript Migration (Post-Rule-Stabilization):** Migrate `shared/engine/`, `client/`, and `server/` to TypeScript for end-to-end compile-time type safety once gameplay rules settle.
