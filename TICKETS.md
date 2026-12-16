@@ -253,7 +253,7 @@
 * **Owner File:** `src/main.js`
 * **Scope:** Make Online Multiplayer the first/default tab, start Player Name empty with validation, simplify Lobby header to `1459`.
 
-### T-033 — Player-Friendly How to Play / Game Rules Modal
+### T-033 — Player-Friendly How to Play / Game Rules Modal (`DONE` — 2 commits, merged into `main`)
 * **Owner Files:** `src/ui/rulesModal.js`, `src/ui/styles.css`, `src/main.js`
 * **Scope:** Remove the `.lobby-summary` text blurbs from the Start Menu and replace them with a clean, tabbed video-game **How to Play** modal accessible from both the Start Menu (`? How to Play`) and the in-game top bar (`? Rules`), covering Basics & WEGO, Intel & Trading, Units & Hard-Block Walls, and full Costs & `3×3` Skill Tree.
 * **Owner Files:** `src/net/client.js`, `cloudflare/worker.js`, `cloudflare/gameRoom.js`, `wrangler.jsonc`, `scripts/prepare-assets.mjs`, `package.json`

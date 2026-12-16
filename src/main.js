@@ -93,6 +93,7 @@ function getOnlineClient() {
           ui.activeModal = null;
         }
         renderTopBar();
+        renderPlayersPanel();
         renderModal();
       },
       onStateUpdate(view) {
@@ -440,7 +441,7 @@ function renderDieSvg(value) {
 function renderTopBar() {
   const viewer = getViewerPlayer(state);
   const isOnline = mode === 'online';
-  const isPlaying = state.phase === 'playing' && !activePlayer.lockedInYear;
+  const isPlaying = state.phase === 'playing' && !viewer?.lockedInYear;
   const isCurtained = Boolean(!isOnline && state.awaitingHandoff && ui.activeModal !== 'lobby');
   const isLockedIn = Boolean(viewer && viewer.lockedInYear);
 
@@ -869,6 +870,46 @@ function handleHoverCard(hexId) {
 
 // ---------------- Right Side Panel: Players ----------------
 function renderPlayersPanel() {
+  if (mode === 'online' && roomInfo && !roomInfo.started) {
+    const seats = Array.isArray(roomInfo.seats) ? roomInfo.seats : [];
+    const maxPlayers = Number(roomInfo.maxPlayers) || 4;
+    const rowsHtml = seats
+      .map(
+        (seat) => `
+          <div class="player-row${seat.playerId === roomInfo.yourPlayerId ? ' active-turn' : ''}">
+            <span style="display:inline-flex;align-items:center;">
+              <span class="player-dot" style="background:${escapeHtml(seat.color || '#8c2620')};"></span>
+              ${escapeHtml(seat.name || seat.houseName || 'Player')}
+            </span>
+            <span style="font-size:0.82rem;color:var(--ink-mid);">${seat.connected === false ? 'Offline' : 'Ready'}</span>
+          </div>
+        `
+      )
+      .join('');
+
+    dom.playersPanel.innerHTML = `
+      <div class="panel-title">
+        <span>Room ${escapeHtml(roomInfo.roomCode)}</span>
+        <span>${seats.length}/${maxPlayers}</span>
+      </div>
+      <div>${rowsHtml}</div>
+    `;
+    return;
+  }
+
+  if (!ui.hasStartedMatch) {
+    dom.playersPanel.innerHTML = `
+      <div class="panel-title">
+        <span>Houses of the Realm</span>
+        <span>—</span>
+      </div>
+      <div style="font-size:0.86rem;color:var(--ink-muted);padding:4px 2px;">
+        Create or join a match to begin.
+      </div>
+    `;
+    return;
+  }
+
   const viewer = getViewerPlayer(state);
   const isDraft = state.phase === 'draft_scout' || state.phase === 'draft_rank';
   const rowsHtml = state.players
@@ -1244,7 +1285,7 @@ function renderInspectorPanel() {
     hasSkill(activePlayer, 'scouting', 3) && activePlayer.liveSpyHexId === tile.id;
   const liveVision = hasLiveVision(state, activePlayer.id, tile.id);
   const isPassiveLiveVision = liveVision && !isOwned && !isNeutralOccupied;
-  const isPlaying = state.phase === 'playing' && !activePlayer.lockedInYear;
+  const isPlaying = state.phase === 'playing' && !viewer?.lockedInYear;
   const hasLiveSpySkill = hasSkill(activePlayer, 'scouting', 3);
 
   const liveSpyBtnHtml =
