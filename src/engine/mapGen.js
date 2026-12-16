@@ -1,6 +1,7 @@
 import { generateHexCoords, hexDistance, MAP_RADIUS } from './hex.js';
 import { BRANCH_LIST } from './skillTree.js';
 
+/** @type {import('./types.d.ts').ResourceType[]} */
 const RESOURCES = ['food', 'wood', 'stone'];
 
 // 49 resource hexes + 12 barren hexes = 61 total hexes (radius 4)
@@ -21,6 +22,11 @@ const DICE_NUMBER_POOL = [
   12, 12,
 ];
 
+/**
+ * @template T
+ * @param {T[]} arr
+ * @returns {T[]}
+ */
 function shuffle(arr) {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -35,9 +41,11 @@ function shuffle(arr) {
  * 1. Resource Hexes (49 of 61): balanced food/wood/stone with organic 2d6 dice numbers (2..12)
  * 2. Barren Wasteland Hexes (12 of 61): resource 'none', diceNumber null
  * Plus 3 Ancient Ruins (1 per Skill Tree branch) spaced >= 3 hexes apart in rings 1..3.
+ * @returns {Record<string, import('./types.d.ts').HexTile>}
  */
 export function generateMap() {
   const coords = generateHexCoords(MAP_RADIUS);
+  /** @type {Record<string, import('./types.d.ts').HexTile>} */
   const tiles = {};
 
   // 1. Choose 3 well-spaced Ruin coordinates in rings 1..3 (distance >= 3 apart)
@@ -78,6 +86,7 @@ export function generateMap() {
   const shuffledResources = shuffle(resourcePool);
   const shuffledDice = shuffle(DICE_NUMBER_POOL);
 
+  /** @type {Record<string, { resource: import('./types.d.ts').ResourceType; diceNumber: number }>} */
   const assignmentById = {};
   resourceCoords.forEach((c, idx) => {
     assignmentById[c.id] = {

@@ -7,6 +7,7 @@ export const MAP_RADIUS = 4;
 
 const ROW_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
 
+/** @type {import('./types.d.ts').AxialDir[]} */
 export const AXIAL_DIRS = [
   { q: 1, r: 0, name: 'E' },
   { q: 1, r: -1, name: 'NE' },
@@ -16,6 +17,11 @@ export const AXIAL_DIRS = [
   { q: 0, r: 1, name: 'SE' },
 ];
 
+/**
+ * @param {{ q: number; r: number } | null | undefined} fromTile
+ * @param {{ q: number; r: number } | null | undefined} toTile
+ * @returns {number}
+ */
 export function getDirectionIndex(fromTile, toTile) {
   if (!fromTile || !toTile) return -1;
   const dq = toTile.q - fromTile.q;
@@ -23,15 +29,29 @@ export function getDirectionIndex(fromTile, toTile) {
   return AXIAL_DIRS.findIndex((d) => d.q === dq && d.r === dr);
 }
 
+/**
+ * @param {number} dirIdx
+ * @returns {number}
+ */
 export function oppositeDirection(dirIdx) {
   if (dirIdx < 0 || dirIdx > 5) return -1;
   return (dirIdx + 3) % 6;
 }
 
+/**
+ * @param {number} q
+ * @param {number} r
+ * @returns {string}
+ */
 export function hexKey(q, r) {
   return `${q},${r}`;
 }
 
+/**
+ * @param {{ q: number; r: number }} a
+ * @param {{ q: number; r: number }} b
+ * @returns {number}
+ */
 export function hexDistance(a, b) {
   const dq = a.q - b.q;
   const dr = a.r - b.r;
@@ -39,6 +59,10 @@ export function hexDistance(a, b) {
   return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(ds));
 }
 
+/**
+ * @param {number} [radius]
+ * @returns {import('./types.d.ts').HexCoord[]}
+ */
 export function generateHexCoords(radius = MAP_RADIUS) {
   const coords = [];
   for (let r = -radius; r <= radius; r++) {
@@ -59,6 +83,12 @@ export function generateHexCoords(radius = MAP_RADIUS) {
   return coords;
 }
 
+/**
+ * @param {number} q
+ * @param {number} r
+ * @param {Record<string, import('./types.d.ts').HexTile>} tilesById
+ * @returns {string[]}
+ */
 export function getNeighborIds(q, r, tilesById) {
   const neighbors = [];
   for (const d of AXIAL_DIRS) {
@@ -70,12 +100,24 @@ export function getNeighborIds(q, r, tilesById) {
   return neighbors;
 }
 
+/**
+ * @param {number} q
+ * @param {number} r
+ * @param {number} size
+ * @returns {{ x: number; y: number }}
+ */
 export function axialToPixel(q, r, size) {
   const x = size * Math.sqrt(3) * (q + r / 2);
   const y = size * (3 / 2) * r;
   return { x, y };
 }
 
+/**
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} size
+ * @returns {string}
+ */
 export function hexPolygonPoints(cx, cy, size) {
   const pts = [];
   for (let i = 0; i < 6; i++) {
@@ -91,6 +133,11 @@ export function hexPolygonPoints(cx, cy, size) {
  * Pointy-top vertices i=0..5 sit at angles (60*i - 30) degrees:
  *   0:-30°(NE-right), 1:30°(SE-right), 2:90°(bottom),
  *   3:150°(SW-left), 4:210°(NW-left), 5:270°(top).
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} size
+ * @param {number} dirIdx
+ * @returns {{ x1: number; y1: number; x2: number; y2: number }}
  */
 export function hexEdgeSegment(cx, cy, size, dirIdx) {
   const v1 = (6 - dirIdx) % 6;
@@ -109,6 +156,11 @@ export function hexEdgeSegment(cx, cy, size, dirIdx) {
  * BFS up to maxSteps from startHexId.
  * Intermediate hexes (steps > 0) must satisfy canPassFn(tile) to continue expanding through them.
  * Returns array of reachable hexIds (excluding startHexId).
+ * @param {string} startHexId
+ * @param {number} maxSteps
+ * @param {Record<string, import('./types.d.ts').HexTile>} tilesById
+ * @param {(tile: import('./types.d.ts').HexTile) => boolean} [canPassFn]
+ * @returns {string[]}
  */
 export function getReachableHexIds(startHexId, maxSteps, tilesById, canPassFn = () => true) {
   const startTile = tilesById[startHexId];
@@ -144,6 +196,10 @@ export function getReachableHexIds(startHexId, maxSteps, tilesById, canPassFn = 
  * are always neighbors of targetHexId AND mutually adjacent to each other.
  * If preferFn(id) is provided, chooses the valid 3-hex triangle maximizing
  * the count of preferred hexes (e.g., unrevealed or stale hexes).
+ * @param {string} targetHexId
+ * @param {Record<string, import('./types.d.ts').HexTile>} tilesById
+ * @param {((id: string) => boolean) | null} [preferFn]
+ * @returns {string[]}
  */
 export function getVertexTriangleHexIds(targetHexId, tilesById, preferFn = null) {
   const target = tilesById?.[targetHexId];

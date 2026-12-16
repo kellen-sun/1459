@@ -31,6 +31,10 @@ import {
   unlockYearOrders,
 } from './gameEngine.js';
 
+/**
+ * @param {Partial<import('./types.d.ts').UnitRoster> | null | undefined} units
+ * @returns {import('./types.d.ts').UnitRoster}
+ */
 function cloneUnits(units) {
   return {
     infantry: units?.infantry || 0,
@@ -40,6 +44,10 @@ function cloneUnits(units) {
   };
 }
 
+/**
+ * @param {boolean[] | null | undefined} walls
+ * @returns {boolean[]}
+ */
 function cloneWalls(walls) {
   if (!Array.isArray(walls)) return [false, false, false, false, false, false];
   return [
@@ -52,6 +60,10 @@ function cloneWalls(walls) {
   ];
 }
 
+/**
+ * @param {import('./types.d.ts').IntelCard} card
+ * @returns {import('./types.d.ts').IntelCard}
+ */
 function cloneIntelCard(card) {
   return {
     hexId: card.hexId,
@@ -69,6 +81,10 @@ function cloneIntelCard(card) {
   };
 }
 
+/**
+ * @param {import('./types.d.ts').HexTile} tile
+ * @returns {import('./types.d.ts').HexTile}
+ */
 function cloneTileLive(tile) {
   return {
     id: tile.id,
@@ -89,6 +105,10 @@ function cloneTileLive(tile) {
   };
 }
 
+/**
+ * @param {import('./types.d.ts').QueuedOrder} order
+ * @returns {import('./types.d.ts').QueuedOrder}
+ */
 function cloneOrder(order) {
   return {
     ...order,
@@ -96,6 +116,10 @@ function cloneOrder(order) {
   };
 }
 
+/**
+ * @param {import('./types.d.ts').TradeOffer} trade
+ * @returns {import('./types.d.ts').TradeOffer}
+ */
 function cloneTrade(trade) {
   return {
     id: trade.id,
@@ -132,8 +156,12 @@ function cloneTrade(trade) {
 /**
  * Returns a cheat-proof, Fog-of-War sanitized clone of `state` safe to send
  * over WebSocket to `viewerPlayerId`'s browser client.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} viewerPlayerId
+ * @returns {import('./types.d.ts').PlayerView}
  */
 export function getPlayerView(state, viewerPlayerId) {
+  /** @type {Record<string, number>} */
   const ownedCounts = {};
   for (const tile of Object.values(state.tiles || {})) {
     if (tile.ownerId) {
@@ -147,6 +175,7 @@ export function getPlayerView(state, viewerPlayerId) {
     const intelCardCount = Object.keys(rawIntel).length;
 
     if (p.id === viewerPlayerId) {
+      /** @type {Record<string, import('./types.d.ts').IntelCard>} */
       const intelCards = {};
       for (const [hexId, card] of Object.entries(rawIntel)) {
         intelCards[hexId] = cloneIntelCard(card);
@@ -185,7 +214,9 @@ export function getPlayerView(state, viewerPlayerId) {
 
     // Rival player: strip all private economy, draft, spy, skill, and intel snapshot secrets.
     // Expose only { hexId, label, observedYear } metadata for truthful trade requests.
+    /** @type {Record<string, import('./types.d.ts').SanitizedIntelMeta>} */
     const sanitizedIntelCards = {};
+    /** @type {import('./types.d.ts').SanitizedIntelMeta[]} */
     const intelCardMeta = [];
     for (const [hexId, card] of Object.entries(rawIntel)) {
       const meta = {
@@ -221,6 +252,7 @@ export function getPlayerView(state, viewerPlayerId) {
     };
   });
 
+  /** @type {Record<string, import('./types.d.ts').HexTile | import('./types.d.ts').ShroudedTile>} */
   const tiles = {};
   for (const [hexId, tile] of Object.entries(state.tiles || {})) {
     if (hasLiveVision(state, viewerPlayerId, hexId)) {
@@ -261,10 +293,20 @@ export function getPlayerView(state, viewerPlayerId) {
 // Simultaneous Online Draft Helpers
 // ---------------------------------------------------------------------------
 
+/**
+ * @param {import('./types.d.ts').GamePhase} phase
+ * @returns {boolean}
+ */
 function isDraftPhase(phase) {
   return phase === 'draft_scout' || phase === 'draft_rank';
 }
 
+/**
+ * @param {import('./types.d.ts').GameState} state
+ * @param {import('./types.d.ts').PlayerState} player
+ * @param {string} hexId
+ * @returns {import('./types.d.ts').ActionResult<{ scoutedCount: number }>}
+ */
 function handleSimultaneousDraftScout(state, player, hexId) {
   if (player.draftConfirmed) {
     return { ok: false, error: 'You have already confirmed your Capital picks.' };
@@ -285,6 +327,12 @@ function handleSimultaneousDraftScout(state, player, hexId) {
   return { ok: true, scoutedCount: player.draftScoutedIds.length };
 }
 
+/**
+ * @param {import('./types.d.ts').GameState} state
+ * @param {import('./types.d.ts').PlayerState} player
+ * @param {string} hexId
+ * @returns {import('./types.d.ts').ActionResult<{ rankedIds: string[] }>}
+ */
 function handleSimultaneousToggleRank(state, player, hexId) {
   if (player.draftConfirmed) {
     return { ok: false, error: 'You have already confirmed your Capital picks.' };
@@ -310,6 +358,11 @@ function handleSimultaneousToggleRank(state, player, hexId) {
   return { ok: false, error: 'Already ranked 3 hexes. Click a ranked hex to change it.' };
 }
 
+/**
+ * @param {import('./types.d.ts').GameState} state
+ * @param {import('./types.d.ts').PlayerState} player
+ * @returns {import('./types.d.ts').ActionResult<{ allConfirmed: boolean }>}
+ */
 function handleSimultaneousConfirmRanks(state, player) {
   if (player.draftConfirmed) {
     return { ok: false, error: 'You have already confirmed your Capital picks.' };
@@ -349,6 +402,10 @@ const DRAFT_ACTION_TYPES = new Set([
  * Uniformly validates and dispatches any player action against authoritative `state`.
  * Supports both simultaneous online Turn 0 Draft (`state.onlineSimultaneousDraft`)
  * and sequential local hotseat draft, plus all playing-phase & WEGO actions.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {import('./types.d.ts').GameAction} action
+ * @returns {import('./types.d.ts').ActionResult}
  */
 export function applyAction(state, playerId, action) {
   if (!state || typeof state !== 'object') {
@@ -453,7 +510,10 @@ export function applyAction(state, playerId, action) {
       return cancelQueuedOrder(state, playerId, action.orderId);
 
     case 'PROPOSE_TRADE':
-      return proposeTrade(state, { ...(action.offer || {}), fromPlayerId: playerId });
+      if (!action.offer || typeof action.offer !== 'object') {
+        return { ok: false, error: 'Invalid trade offer.' };
+      }
+      return proposeTrade(state, { ...action.offer, fromPlayerId: playerId });
 
     case 'RESPOND_TRADE': {
       const trade = (state.pendingTrades || []).find((t) => t.id === action.tradeId);

@@ -12,6 +12,10 @@ import {
  * 1. Owning the hex or stationing units on it,
  * 2. Live Spy (Scouting T3) designated on hexId, or
  * 3. Watchtowers (Construction T3) on any adjacent hex owned by playerId.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} hexId
+ * @returns {boolean}
  */
 export function hasLiveVision(state, playerId, hexId) {
   if (!state || !playerId || !hexId) return false;
@@ -41,6 +45,7 @@ export function hasLiveVision(state, playerId, hexId) {
  * Refreshes static Intel Card snapshots for all hexes where a surviving player
  * currently has Live Vision (owned settlements/Capital, troop-occupied hexes,
  * Scouting T3 Live Spy, and Construction T3 Watchtower border hexes).
+ * @param {import('./types.d.ts').GameState} state
  */
 export function refreshPassiveVisionIntel(state) {
   if (!state || !state.tiles) return;
@@ -58,6 +63,10 @@ export function refreshPassiveVisionIntel(state) {
 /**
  * Designate 1 distant hex as playerId's Live Spy (requires Scouting Tier 3).
  * Immediately refreshes its Intel Card and keeps it live each Year without leaking its coordinate.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} hexId
+ * @returns {import('./types.d.ts').ActionResult<{ hexId: string; label: string }>}
  */
 export function setLiveSpy(state, playerId, hexId) {
   if (state.phase !== 'playing') {
@@ -82,6 +91,10 @@ export function setLiveSpy(state, playerId, hexId) {
  * Computes Food cost to scout targetHexId:
  * - Distance 1 (On-Foot Scout): 1 Food
  * - Distance > 1 (Scout Bird): 1 + (dist - 1) Food
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} targetHexId
+ * @returns {number}
  */
 export function getScoutCost(state, playerId, targetHexId) {
   const player = getPlayerById(state, playerId);
@@ -94,6 +107,10 @@ export function getScoutCost(state, playerId, targetHexId) {
 /**
  * Evaluates whether playerId can scout targetHexId (On-Foot at dist 1, or Scout Bird at dist > 1).
  * Returns { ok, mode: 'foot' | 'bird' | null, cost, error? }.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} targetHexId
+ * @returns {{ ok: boolean; mode: 'foot' | 'bird' | null; cost: number; error?: string }}
  */
 export function canScoutHex(state, playerId, targetHexId) {
   if (state.phase !== 'playing') {
@@ -151,12 +168,17 @@ export function canScoutHex(state, playerId, targetHexId) {
 /**
  * Scout a hex (On-Foot at distance 1, or Scout Bird at distance > 1 with Scouting Tier 1)
  * and stamp a fresh Hexagon Intel Card with the current year.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} hexId
+ * @returns {import('./types.d.ts').ActionResult<{ mode: 'foot' | 'bird' | null; cost: number; revealedLabels: string[]; revealedIds: string[] }>}
  */
 export function sendScoutBird(state, playerId, hexId) {
   const check = canScoutHex(state, playerId, hexId);
-  if (!check.ok) return { ok: false, error: check.error };
+  if (!check.ok) return { ok: false, error: check.error || 'Cannot scout this hex.' };
 
   const player = getPlayerById(state, playerId);
+  if (!player) return { ok: false, error: 'Invalid player.' };
 
   player.resources.food -= check.cost;
   const isWideSweep = check.mode === 'bird' && hasSkill(player, 'scouting', 2);

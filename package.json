@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "start": "node server/server.js",
+    "typecheck": "tsc --noEmit",
     "test:engine": "node tests/engine.test.js",
     "test:protocol": "node tests/protocol.test.js",
     "test:mp": "node tests/multiplayer.test.js",

@@ -3,6 +3,10 @@ import { addLog, emptyUnits, getPlayerById } from './state.js';
 
 let nextTradeId = 1;
 
+/**
+ * @param {import('./types.d.ts').IntelCard} card
+ * @returns {import('./types.d.ts').IntelCard}
+ */
 function cloneIntelCard(card) {
   return {
     ...card,
@@ -22,6 +26,9 @@ function cloneIntelCard(card) {
 /**
  * Propose a truthful trade offer between two players.
  * Offered Intel Cards are referenced by hexId + observedYear (contents stay hidden until accepted).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {import('./types.d.ts').TradeProposalInput} offer
+ * @returns {import('./types.d.ts').ActionResult<{ trade: import('./types.d.ts').TradeOffer }>}
  */
 export function proposeTrade(state, offer) {
   const from = getPlayerById(state, offer.fromPlayerId);
@@ -83,6 +90,10 @@ export function proposeTrade(state, offer) {
 
 /**
  * Target player accepts or declines a pending trade offer.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} tradeId
+ * @param {boolean} accept
+ * @returns {import('./types.d.ts').ActionResult<{ accepted: boolean }>}
  */
 export function respondToTrade(state, tradeId, accept) {
   const idx = state.pendingTrades.findIndex((t) => t.id === tradeId);
@@ -90,6 +101,10 @@ export function respondToTrade(state, tradeId, accept) {
   const trade = state.pendingTrades[idx];
   const from = getPlayerById(state, trade.fromPlayerId);
   const to = getPlayerById(state, trade.toPlayerId);
+  if (!from || !to) {
+    state.pendingTrades.splice(idx, 1);
+    return { ok: false, error: 'Trade participants not found.' };
+  }
 
   if (!accept) {
     state.pendingTrades.splice(idx, 1);
