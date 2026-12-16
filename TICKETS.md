@@ -244,6 +244,10 @@
 ## Wave 10 — Cloudflare Workers + Durable Objects Free-Tier Deployment (`DONE` — live on Cloudflare!)
 
 ### T-030 — Cloudflare Worker & SQLite Durable Object Room Adapter (`DONE` — 3 commits, merged into `main`, deployed live at `https://game-1459.game-1459.workers.dev`)
+
+### T-031 — GitHub Pages (`kellensun.com/1459`) Cross-Origin WebSocket Routing (`DONE` — `ebb7052`, merged into `main`)
+* **Owner File:** `src/net/client.js`
+* **Scope:** Route `kellensun.com` and `*.github.io` WebSocket traffic to `wss://game-1459.game-1459.workers.dev/ws` while keeping same-origin `/ws` for local dev and `workers.dev`.
 * **Owner Files:** `src/net/client.js`, `cloudflare/worker.js`, `cloudflare/gameRoom.js`, `wrangler.jsonc`, `scripts/prepare-assets.mjs`, `package.json`
 * **Scope (small functional commits on `feat/t030-cloudflare-deploy`):**
   1. Update `src/net/client.js` to append `?room=<CODE>` on `/ws` URLs (generating a 4-letter code on `createRoom` if not provided) while remaining 100% compatible with local Node `server/server.js`.
