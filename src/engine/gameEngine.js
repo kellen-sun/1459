@@ -124,7 +124,7 @@ export function createInitialState(playerCount = 4) {
     capitalHexId: null,
     liveSpyHexId: null,
     tithePending: true,
-    resources: { food: 4, wood: 3, stone: 3 },
+    resources: { food: 0, wood: 0, stone: 0 },
     skills: {
       scouting: 0,
       construction: 0,
