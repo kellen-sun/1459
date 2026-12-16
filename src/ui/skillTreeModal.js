@@ -70,12 +70,9 @@ export function renderSkillTreeModal(container, state, viewOptions = {}, callbac
 
   const branchesHtml = BRANCH_LIST.map((branch) => {
     const branchIcon = BRANCH_ICONS[branch.id] || '✦';
-    const depth = branch.tiers.length;
     const relicClaimed =
       relicsClaimed.includes(branch.relicName) || relicsClaimed.includes(branch.relicId);
     const nextNode = getNextTierNode(player, branch.id);
-
-    const depthPillHtml = `<span style="display:inline-flex;align-items:center;padding:2px 7px;border-radius:10px;font-family:var(--font-display);font-size:0.68rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;background:rgba(37,28,21,0.1);color:var(--ink-mid);border:1px solid var(--parchment-edge);white-space:nowrap;">Depth ${depth}</span>`;
 
     const ruinBadgeHtml = relicClaimed
       ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:12px;font-family:var(--font-body);font-size:0.75rem;font-weight:700;background:linear-gradient(135deg, rgba(107,59,130,0.16), rgba(224,176,67,0.22));color:var(--relic-purple);border:1px solid var(--gold-accent);white-space:nowrap;">✦ ${escapeHtml(branch.relicName)} Claimed</span>`
@@ -134,11 +131,10 @@ export function renderSkillTreeModal(container, state, viewOptions = {}, callbac
               <span aria-hidden="true">${branchIcon}</span>
               <span>${escapeHtml(branch.name)}</span>
             </div>
-            ${depthPillHtml}
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-            ${ruinBadgeHtml}
             <span style="font-family:var(--font-body);font-size:0.74rem;color:var(--ink-muted);">${escapeHtml(branch.costTheme)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${ruinBadgeHtml}
           </div>
         </div>
         ${baseStripHtml}
