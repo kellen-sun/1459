@@ -6,7 +6,7 @@ import {
   getActivePlayer,
 } from './state.js';
 import { refreshPassiveVisionIntel } from './vision.js';
-import { startYearRollAndHarvest } from './gameEngine.js';
+import { startYearRollAndHarvest } from './economy.js';
 
 const DRAFT_RANK_COSTS = [0, 2, 5, 30, 40];
 const DRAFT_ORDINALS = ['1st', '2nd', '3rd', '4th', '5th'];
