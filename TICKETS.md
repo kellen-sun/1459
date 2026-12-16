@@ -185,10 +185,18 @@
 
 ---
 
+## Wave 7 — Economy Tuning (Ready to Run)
+
+### T-025 — Zero Starting Resources (`0 Food, 0 Wood, 0 Stone`)
+* **Owner Files:** `src/engine/gameEngine.js`, `tests/engine.test.js`
+* **Scope:** Drop initial player resources in `createInitialState` from `{ food: 4, wood: 3, stone: 3 }` to `{ food: 0, wood: 0, stone: 0 }` so the opening economy is driven cleanly by the Annual Capital Tithe (`+1` of choice), `2d6` harvests, and truthful trading. Update engine tests accordingly.
+
+---
+
 ## Completed & Future Backlog
 
 * **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
-* **T-025 — Zero Starting Resources & Simultaneous WEGO Year Resolution:** Drop starting resources to `0/0/0` (relying on Annual Capital Tithe + `2d6` harvests + trading) and upgrade the Year loop to Simultaneous WEGO order queuing (`Phase A: Economy/Construction/Walls` → `Phase B: Archer Bombardment` → `Phase C: Simultaneous Marches & Head-On/Shared-Destination Combat`, with contested neutral Outpost bounce/refund).
+* **T-026 — Simultaneous WEGO Year Loop (Needs Design Fleshing-Out):** Upgrade from sequential turns to simultaneous order queuing (`Phase A: Economy/Construction/Walls` → `Phase B: Archer Bombardment` → `Phase C: Simultaneous Marches & Head-On/Shared-Destination Combat`), including queued order arrows UI, Lock-In flow, trade timing, and edge-case conflict rules.
 * **T-014 — Online Multiplayer Backend & Client/Server/Shared Split:** Restructure into `shared/engine/`, `client/`, and `server/` (e.g., Cloudflare Workers / Durable Objects or Node `ws`) with room codes and cheat-proof server-enforced Fog of War (`getPlayerView`).
 * **T-022 — Engine Domain Modularization:** Split `src/engine/gameEngine.js` into focused domain modules (`draft.js`, `economy.js`, `combat.js`, `trade.js`, `vision.js`) so multiple engine sub-agents can work in parallel cleanly.
 * **T-023 — TypeScript Migration (Post-Rule-Stabilization):** Migrate `shared/engine/`, `client/`, and `server/` to TypeScript for end-to-end compile-time type safety once gameplay rules settle.
