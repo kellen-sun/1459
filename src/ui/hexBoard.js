@@ -1,14 +1,20 @@
-import { axialToPixel, hexPolygonPoints } from '../engine/hex.js';
-import { getPlayerById } from '../engine/gameEngine.js';
+import {
+  AXIAL_DIRS,
+  axialToPixel,
+  hexEdgeSegment,
+  hexPolygonPoints,
+} from '../engine/hex.js';
+import { getPlayerById, getTotalUnits } from '../engine/gameEngine.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HEX_SIZE = 44;
+const BEVEL_DY = 4;
 
 const RESOURCE_ICONS = {
   food: '🌾',
   wood: '🪵',
   stone: '🪨',
-  none: '·',
+  none: '',
 };
 
 const RESOURCE_FILLS = {
@@ -34,6 +40,14 @@ const RESOURCE_FILLS = {
   },
 };
 
+const BEVEL_FILLS = {
+  food: '#96ab7e',
+  wood: '#ae8e65',
+  stone: '#919ba4',
+  none: '#baa98c',
+  fog: '#a79370',
+};
+
 function svgEl(tag, attrs = {}, textContent = null) {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -50,6 +64,11 @@ function svgEl(tag, attrs = {}, textContent = null) {
 function getTerrainFill(resource, richness) {
   const palette = RESOURCE_FILLS[resource] || RESOURCE_FILLS.none;
   return palette[richness] || palette.standard;
+}
+
+function getBevelFill(resource, isFog) {
+  if (isFog) return BEVEL_FILLS.fog;
+  return BEVEL_FILLS[resource] || BEVEL_FILLS.none;
 }
 
 function buildDefs() {
@@ -105,6 +124,150 @@ function buildDefs() {
 }
 
 /**
+ * Formats non-zero unit counts into a compact icon string (e.g. "🛡2" or "🛡1🏹1🐎1").
+ */
+function formatUnitsBadge(units) {
+  if (!units) return { text: '', partsCount: 0 };
+  const parts = [];
+  if ((units.infantry || 0) > 0) parts.push(`🛡${units.infantry}`);
+  if ((units.archers || 0) > 0) parts.push(`🏹${units.archers}`);
+  if ((units.cavalry || 0) > 0) parts.push(`🐎${units.cavalry}`);
+  return { text: parts.join(''), partsCount: parts.length };
+}
+
+/**
+ * Renders crenellated stone-parchment / dark-slate wall bars along any walled edges (0..5).
+ */
+function renderDirectionalWalls(group, cx, cy, walls) {
+  if (!Array.isArray(walls)) return;
+
+  for (let dirIdx = 0; dirIdx < 6; dirIdx++) {
+    if (!walls[dirIdx]) continue;
+    const seg = hexEdgeSegment(cx, cy, HEX_SIZE * 0.92, dirIdx);
+
+    const wallGroup = svgEl('g', {
+      class: 'hex-wall-bar',
+      'data-edge': dirIdx,
+      'pointer-events': 'none',
+    });
+
+    // Dark-slate stone foundation bar
+    wallGroup.appendChild(
+      svgEl('line', {
+        x1: seg.x1,
+        y1: seg.y1,
+        x2: seg.x2,
+        y2: seg.y2,
+        stroke: '#2c3238',
+        'stroke-width': 6.4,
+        'stroke-linecap': 'butt',
+      })
+    );
+
+    // Subtle dark outer trim for crisp separation
+    wallGroup.appendChild(
+      svgEl('line', {
+        x1: seg.x1,
+        y1: seg.y1,
+        x2: seg.x2,
+        y2: seg.y2,
+        stroke: '#525b63',
+        'stroke-width': 4.4,
+        'stroke-linecap': 'butt',
+      })
+    );
+
+    // Crenellated stone-parchment merlons along the wall crest
+    wallGroup.appendChild(
+      svgEl('line', {
+        x1: seg.x1,
+        y1: seg.y1,
+        x2: seg.x2,
+        y2: seg.y2,
+        stroke: '#e3dac8',
+        'stroke-width': 3.1,
+        'stroke-dasharray': '4.5 3',
+        'stroke-linecap': 'butt',
+      })
+    );
+
+    group.appendChild(wallGroup);
+  }
+}
+
+/**
+ * Renders interactive glowing edge pickers on all 6 edges of the hex currently in wall-edit mode.
+ */
+function renderWallEdgePickers(group, cx, cy, hexId, walls, callbacks) {
+  const safeWalls = Array.isArray(walls) ? walls : [false, false, false, false, false, false];
+
+  for (let dirIdx = 0; dirIdx < 6; dirIdx++) {
+    const seg = hexEdgeSegment(cx, cy, HEX_SIZE * 0.92, dirIdx);
+    const isBuilt = Boolean(safeWalls[dirIdx]);
+
+    if (isBuilt) {
+      // Built edge: subtle non-interactive marker so clicking doesn't accidentally deselect
+      const builtHit = svgEl('line', {
+        x1: seg.x1,
+        y1: seg.y1,
+        x2: seg.x2,
+        y2: seg.y2,
+        stroke: 'transparent',
+        'stroke-width': 10,
+        class: 'wall-edge-built',
+      });
+      builtHit.addEventListener('click', (e) => e.stopPropagation());
+      group.appendChild(builtHit);
+      continue;
+    }
+
+    const dirName = AXIAL_DIRS[dirIdx]?.name || String(dirIdx);
+    const pickerGroup = svgEl('g', {
+      class: 'wall-edge-picker',
+      'data-hex-id': hexId,
+      'data-edge': dirIdx,
+      role: 'button',
+      'aria-label': `Fortify ${dirName} edge`,
+    });
+
+    pickerGroup.appendChild(svgEl('title', {}, `Fortify ${dirName} edge (1 Stone)`));
+
+    // Generous invisible click target
+    pickerGroup.appendChild(
+      svgEl('line', {
+        x1: seg.x1,
+        y1: seg.y1,
+        x2: seg.x2,
+        y2: seg.y2,
+        stroke: 'transparent',
+        'stroke-width': 14,
+        'stroke-linecap': 'round',
+      })
+    );
+
+    // Visible glowing amber/gold bar
+    pickerGroup.appendChild(
+      svgEl('line', {
+        class: 'wall-edge-glow',
+        x1: seg.x1,
+        y1: seg.y1,
+        x2: seg.x2,
+        y2: seg.y2,
+      })
+    );
+
+    pickerGroup.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof callbacks.onSelectWallEdge === 'function') {
+        callbacks.onSelectWallEdge(hexId, dirIdx);
+      }
+    });
+
+    group.appendChild(pickerGroup);
+  }
+}
+
+/**
  * Renders the shared terrain/intel details inside a revealed hex (either live owned tile or static IntelCard).
  * Strictly reads ONLY from the passed `data` object to enforce Fog of War.
  */
@@ -115,14 +278,14 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     isStale,
     observedYear,
     ownerColor,
-    armyMoved,
+    movedThisYear,
   } = opts;
 
   const fill = getTerrainFill(data.resource, data.richness);
   const stroke = isOwned
     ? ownerColor || '#4d3b2c'
     : ownerColor || '#8f7958';
-  const strokeWidth = isOwned ? 2.8 : ownerColor ? 2.0 : 1.25;
+  const strokeWidth = isOwned ? 2.6 : ownerColor ? 2.0 : 1.25;
 
   // Base hex polygon
   group.appendChild(
@@ -150,35 +313,6 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     );
   }
 
-  // Fortified inner hex border if walled
-  if (data.hasWall) {
-    group.appendChild(
-      svgEl('polygon', {
-        points: hexPolygonPoints(cx, cy, HEX_SIZE - 5.5),
-        fill: 'none',
-        stroke: '#4a5058',
-        'stroke-width': 2.3,
-        'stroke-dasharray': '5 2.5',
-        'stroke-linejoin': 'round',
-        'pointer-events': 'none',
-      })
-    );
-    group.appendChild(
-      svgEl(
-        'text',
-        {
-          x: cx - 22,
-          y: cy + 16,
-          'text-anchor': 'middle',
-          'dominant-baseline': 'central',
-          'font-size': 10,
-          'pointer-events': 'none',
-        },
-        '🧱'
-      )
-    );
-  }
-
   // Stale sepia overlay for aged intel snapshots
   if (isStale) {
     group.appendChild(
@@ -190,28 +324,37 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     );
   }
 
-  // Coordinate label at top
+  // 6-side directional walls (from live tile.walls or static card.walls)
+  renderDirectionalWalls(group, cx, cy, data.walls);
+
+  // Top: subtle coordinate label (e.g. D4)
   group.appendChild(
     svgEl(
       'text',
       {
         x: cx,
-        y: cy - 27,
+        y: cy - 28,
         'text-anchor': 'middle',
         'dominant-baseline': 'central',
         'font-family': 'Cinzel, Georgia, serif',
-        'font-size': 9.5,
+        'font-size': 9,
         'font-weight': 700,
-        fill: isOwned ? '#251c15' : '#4d3b2c',
+        fill: isOwned ? '#251c15' : '#574331',
+        opacity: isOwned ? 0.92 : 0.82,
         'pointer-events': 'none',
       },
       data.label
     )
   );
 
-  // Building icon (Capital / City) at upper-left
-  if (data.building === 'capital' || data.building === 'city') {
-    const icon = data.building === 'capital' ? '👑' : '🏰';
+  // Building icon (Capital / City / Outpost) at upper-left
+  if (data.building === 'capital' || data.building === 'city' || data.building === 'outpost') {
+    const icon =
+      data.building === 'capital'
+        ? '👑'
+        : data.building === 'city'
+        ? '🏰'
+        : '🏠';
     group.appendChild(
       svgEl(
         'text',
@@ -220,7 +363,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
           y: cy - 14,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
-          'font-size': data.building === 'capital' ? 14 : 13,
+          'font-size': data.building === 'capital' ? 14 : data.building === 'city' ? 13 : 12,
           'pointer-events': 'none',
         },
         icon
@@ -234,10 +377,10 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       svgEl('circle', {
         cx: cx + 19,
         cy: cy - 14,
-        r: 8.5,
+        r: 8.2,
         fill: '#f4e6ff',
         stroke: '#6b3b82',
-        'stroke-width': 1.2,
+        'stroke-width': 1.25,
         'pointer-events': 'none',
       })
     );
@@ -249,7 +392,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
           y: cy - 13.5,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
-          'font-size': 12.5,
+          'font-size': 12,
           'font-weight': 800,
           fill: '#6b3b82',
           'pointer-events': 'none',
@@ -259,65 +402,61 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     );
   }
 
-  // Resource icon & richness indicator + 2d6 roll number token
+  // Center: clean resource icon(s) + crisp 2d6 roll token (NO "Rich" / "Std" / "Barren" text!)
   if (data.resource && data.resource !== 'none') {
-    const iconX = data.diceNumber ? cx - 13 : cx;
-    group.appendChild(
-      svgEl(
-        'text',
-        {
-          x: iconX,
-          y: cy - 1,
-          'text-anchor': 'middle',
-          'dominant-baseline': 'central',
-          'font-size': 15.5,
-          'pointer-events': 'none',
-        },
-        RESOURCE_ICONS[data.resource] || ''
-      )
-    );
+    const iconChar = RESOURCE_ICONS[data.resource] || '';
+    const hasDice = data.diceNumber !== null && data.diceNumber !== undefined;
+    const iconX = hasDice ? cx - 13 : cx;
 
-    // Richness indicator
     if (data.richness === 'rich') {
+      // Paired, slightly larger icon cluster to denote Rich terrain cleanly without text
       group.appendChild(
         svgEl(
           'text',
           {
-            x: iconX,
-            y: cy + 9.5,
+            x: iconX - 4.5,
+            y: cy - 2.5,
             'text-anchor': 'middle',
             'dominant-baseline': 'central',
-            'font-family': 'Cinzel, Georgia, serif',
-            'font-size': 7.5,
-            'font-weight': 800,
-            fill: '#9a6b14',
+            'font-size': 15.5,
             'pointer-events': 'none',
           },
-          '★ RICH'
+          iconChar
         )
       );
-    } else if (data.richness === 'barren') {
+      group.appendChild(
+        svgEl(
+          'text',
+          {
+            x: iconX + 4.5,
+            y: cy + 2,
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+            'font-size': 15.5,
+            'pointer-events': 'none',
+          },
+          iconChar
+        )
+      );
+    } else {
       group.appendChild(
         svgEl(
           'text',
           {
             x: iconX,
-            y: cy + 9.5,
+            y: cy - 1,
             'text-anchor': 'middle',
             'dominant-baseline': 'central',
-            'font-family': 'Crimson Pro, Georgia, serif',
-            'font-size': 7.5,
-            'font-weight': 600,
-            fill: '#78634d',
+            'font-size': 15.5,
             'pointer-events': 'none',
           },
-          'sparse'
+          iconChar
         )
       );
     }
 
     // 2d6 Roll number token
-    if (data.diceNumber !== null && data.diceNumber !== undefined) {
+    if (hasDice) {
       const isSeven = data.diceNumber === 7;
       const isHighProb = data.diceNumber === 6 || data.diceNumber === 8;
       const isCurrentRoll =
@@ -361,78 +500,79 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       );
     }
   } else {
-    // Barren / no resource terrain
+    // Barren / no-resource terrain: subtle rock dot only (no text label)
     group.appendChild(
-      svgEl(
-        'text',
-        {
-          x: cx,
-          y: cy - 1,
-          'text-anchor': 'middle',
-          'dominant-baseline': 'central',
-          'font-family': 'Crimson Pro, Georgia, serif',
-          'font-size': 9.5,
-          'font-style': 'italic',
-          fill: '#8a765c',
-          'pointer-events': 'none',
-        },
-        'Barren'
-      )
+      svgEl('circle', {
+        cx,
+        cy: cy - 1,
+        r: 2.6,
+        fill: '#9e8d74',
+        opacity: 0.65,
+        'pointer-events': 'none',
+      })
     );
   }
 
-  // Army strength shield badge
-  if (data.army && data.army > 0) {
-    const badgeY = isOwned ? cy + 20 : cy + 16;
+  // Units badge (compact bottom pill showing non-zero counts: 🛡2 or 🛡1🏹1🐎1)
+  if (getTotalUnits(data.units) > 0) {
+    const { text: unitText, partsCount } = formatUnitsBadge(data.units);
+    const badgeY = isOwned ? cy + 19 : cy + 14.5;
     const badgeFill = ownerColor || '#3d2c20';
-    const armyGroup = svgEl('g', {
-      opacity: armyMoved ? 0.52 : 1,
+    const badgeWidth = partsCount === 1 ? 28 : partsCount === 2 ? 46 : 60;
+    const fontSize = partsCount === 3 ? 8.2 : 9.2;
+
+    const unitGroup = svgEl('g', {
+      opacity: movedThisYear ? 0.5 : 1,
       'pointer-events': 'none',
     });
 
-    armyGroup.appendChild(
+    unitGroup.appendChild(
       svgEl('rect', {
-        x: cx - 15,
+        x: cx - badgeWidth / 2,
         y: badgeY - 7,
-        width: 30,
+        width: badgeWidth,
         height: 14,
         rx: 6,
         ry: 6,
         fill: badgeFill,
         stroke: '#f8f2e4',
-        'stroke-width': 1.2,
+        'stroke-width': 1.15,
       })
     );
 
-    armyGroup.appendChild(
+    unitGroup.appendChild(
       svgEl(
         'text',
         {
           x: cx,
-          y: badgeY + 0.5,
+          y: badgeY + 0.4,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
           'font-family': 'Cinzel, Georgia, serif',
-          'font-size': 9.5,
+          'font-size': fontSize,
           'font-weight': 800,
           fill: '#fff8ea',
         },
-        `⚔${data.army}`
+        unitText
       )
     );
 
-    group.appendChild(armyGroup);
+    group.appendChild(unitGroup);
   }
 
-  // Static Intel year badge (e.g. 1426)
+  // Static Intel year pill at bottom-right (e.g. 1459)
   if (!isOwned && observedYear !== null && observedYear !== undefined) {
-    const pillY = cy + 29;
+    const pillX = cx + 10;
+    const pillY = cy + 27;
+    const pillW = 26;
+    const pillH = 10.5;
+
     group.appendChild(
       svgEl('rect', {
-        x: cx - 15,
-        y: pillY - 5.5,
-        width: 30,
-        height: 11,
+        x: pillX - pillW / 2,
+        y: pillY - pillH / 2,
+        width: pillW,
+        height: pillH,
         rx: 4,
         ry: 4,
         fill: isStale ? '#59422a' : '#2f2217',
@@ -445,12 +585,12 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       svgEl(
         'text',
         {
-          x: cx,
+          x: pillX,
           y: pillY + 0.3,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
           'font-family': 'Cinzel, Georgia, serif',
-          'font-size': 7.8,
+          'font-size': 7.4,
           'font-weight': 700,
           fill: isStale ? '#e8d5b3' : '#f7e4b5',
           'pointer-events': 'none',
@@ -520,12 +660,13 @@ function renderFogHex(group, cx, cy, label) {
 }
 
 /**
- * Renders the interactive 61-hex cartographer SVG board with strict per-player Fog of War.
+ * Renders the interactive 61-hex cartographer SVG board with strict per-player Fog of War,
+ * angled 2.5D tabletop perspective, decluttered tiles, and 6-side directional walls.
  *
  * @param {HTMLElement} container
  * @param {object} state - Game state from gameEngine.js
- * @param {object} viewOptions - { viewerPlayerId, selectedHexId, hoveredHexId, marchTargetIds, scoutMode }
- * @param {object} callbacks - { onSelectHex(hexId) }
+ * @param {object} viewOptions - { viewerPlayerId, selectedHexId, hoveredHexId, marchTargetIds, bombardTargetIds, outpostTargetIds, wallEditHexId, scoutMode, angledView }
+ * @param {object} callbacks - { onSelectHex(hexId), onSelectWallEdge(hexId, edgeIndex) }
  */
 export function renderHexBoard(container, state, viewOptions = {}, callbacks = {}) {
   if (!container || !state || !state.tiles) return;
@@ -535,11 +676,22 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
     selectedHexId = null,
     hoveredHexId = null,
     marchTargetIds = [],
+    bombardTargetIds = [],
+    outpostTargetIds = [],
+    wallEditHexId = null,
     scoutMode = false,
+    angledView = true,
   } = viewOptions;
+
+  const isAngled = angledView !== false;
+  container.classList.toggle('angled-view', isAngled);
 
   const marchTargetSet =
     marchTargetIds instanceof Set ? marchTargetIds : new Set(marchTargetIds || []);
+  const bombardTargetSet =
+    bombardTargetIds instanceof Set ? bombardTargetIds : new Set(bombardTargetIds || []);
+  const outpostTargetSet =
+    outpostTargetIds instanceof Set ? outpostTargetIds : new Set(outpostTargetIds || []);
 
   const viewer = viewerPlayerId ? getPlayerById(state, viewerPlayerId) : null;
   const tiles = Object.values(state.tiles);
@@ -562,13 +714,18 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
   });
 
   const pad = 16;
+  const bottomExtra = isAngled ? BEVEL_DY + 4 : 0;
   const vbX = (minX - pad).toFixed(2);
   const vbY = (minY - pad).toFixed(2);
   const vbW = (maxX - minX + pad * 2).toFixed(2);
-  const vbH = (maxY - minY + pad * 2).toFixed(2);
+  const vbH = (maxY - minY + pad * 2 + bottomExtra).toFixed(2);
+
+  const svgClasses = ['hex-svg'];
+  if (scoutMode) svgClasses.push('scout-mode');
+  if (isAngled) svgClasses.push('angled-view');
 
   const svg = svgEl('svg', {
-    class: scoutMode ? 'hex-svg scout-mode' : 'hex-svg',
+    class: svgClasses.join(' '),
     viewBox: `${vbX} ${vbY} ${vbW} ${vbH}`,
     role: 'img',
     'aria-label': '61-Hex Cartographer Board',
@@ -576,22 +733,64 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
 
   svg.appendChild(buildDefs());
 
+  // Extruded 3D hex thickness/base bevels behind all tile faces when angledView is enabled
+  if (isAngled) {
+    const bevelsGroup = svgEl('g', {
+      class: 'hex-bevels',
+      'pointer-events': 'none',
+    });
+
+    for (const { tile, cx, cy } of positioned) {
+      const isOwned = Boolean(viewer && tile.ownerId === viewer.id);
+      const intelCard =
+        !isOwned && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
+      const isFog = !isOwned && !intelCard;
+      const resource = isOwned
+        ? tile.resource
+        : intelCard
+        ? intelCard.resource
+        : 'none';
+
+      bevelsGroup.appendChild(
+        svgEl('polygon', {
+          class: 'hex-bevel',
+          points: hexPolygonPoints(cx, cy + BEVEL_DY, HEX_SIZE),
+          fill: getBevelFill(resource, isFog),
+          stroke: '#6c583e',
+          'stroke-width': 1,
+          'stroke-linejoin': 'round',
+        })
+      );
+    }
+
+    svg.appendChild(bevelsGroup);
+  }
+
   const gridGroup = svgEl('g', { class: 'hex-grid' });
 
-  // Render normal hexes first, then highlighted/selected on top so borders never clip
+  // Render normal hexes first, then targets/hovered/selected/wall-edit on top so borders & edge pickers never clip
   const sorted = [...positioned].sort((a, b) => {
     const score = (id) =>
-      (id === selectedHexId ? 4 : 0) +
-      (id === hoveredHexId ? 2 : 0) +
-      (marchTargetSet.has(id) ? 1 : 0);
+      (id === wallEditHexId ? 16 : 0) +
+      (id === selectedHexId ? 8 : 0) +
+      (id === hoveredHexId ? 4 : 0) +
+      (bombardTargetSet.has(id) ? 2 : 0) +
+      (marchTargetSet.has(id) || outpostTargetSet.has(id) ? 1 : 0);
     return score(a.tile.id) - score(b.tile.id);
   });
 
   for (const { tile, cx, cy } of sorted) {
+    const isMarchTarget = marchTargetSet.has(tile.id);
+    const isBombardTarget = bombardTargetSet.has(tile.id);
+    const isOutpostTarget = outpostTargetSet.has(tile.id);
+
     const classes = ['hex-cell'];
     if (tile.id === selectedHexId) classes.push('selected');
     if (tile.id === hoveredHexId) classes.push('highlighted');
-    if (marchTargetSet.has(tile.id)) classes.push('march-target');
+    if (isMarchTarget) classes.push('march-target');
+    if (isBombardTarget) classes.push('bombard-target');
+    if (isOutpostTarget) classes.push('outpost-target');
+    if (tile.id === wallEditHexId) classes.push('wall-edit-active');
 
     const group = svgEl('g', {
       class: classes.join(' '),
@@ -611,7 +810,7 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
         isStale: false,
         observedYear: state.year,
         ownerColor: viewer.color,
-        armyMoved: Boolean(tile.armyMovedThisYear),
+        movedThisYear: Boolean(tile.movedThisYear),
       });
     } else if (intelCard) {
       // Static Intel: strictly render ONLY from viewer.intelCards[tile.id]
@@ -626,11 +825,26 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
         isStale,
         observedYear: intelCard.observedYear,
         ownerColor: snapshotOwner ? snapshotOwner.color : null,
-        armyMoved: false,
+        movedThisYear: false,
       });
     } else {
       // Shrouded Fog: coordinate label + subtle cartographic marks ONLY
       renderFogHex(group, cx, cy, tile.label);
+    }
+
+    // Secondary inner dashed ring if a hex is simultaneously a march target and bombard target
+    if (isMarchTarget && isBombardTarget) {
+      group.appendChild(
+        svgEl('polygon', {
+          points: hexPolygonPoints(cx, cy, HEX_SIZE - 4.2),
+          fill: 'none',
+          stroke: '#2e7d32',
+          'stroke-width': 2.2,
+          'stroke-dasharray': '4 3',
+          'stroke-linejoin': 'round',
+          'pointer-events': 'none',
+        })
+      );
     }
 
     // Draft Rank phase overlays on the viewer's 5 scouted hexes
@@ -712,6 +926,11 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
           })
         );
       }
+    }
+
+    // Interactive 6-side wall edge pickers when fortifying this hex
+    if (wallEditHexId === tile.id && isOwned) {
+      renderWallEdgePickers(group, cx, cy, tile.id, tile.walls, callbacks);
     }
 
     // Click handler
