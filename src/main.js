@@ -323,19 +323,6 @@ function renderTopBar() {
       ? `<span class="btn-badge" aria-label="${incomingTradeCount} incoming trade offers">${incomingTradeCount}</span>`
       : '';
 
-  const hasScoutBird = Boolean(activePlayer && hasSkill(activePlayer, 'scouting', 1));
-  const hasWideSweep = Boolean(activePlayer && hasSkill(activePlayer, 'scouting', 2));
-  const scoutBtnLabel = hasWideSweep
-    ? 'Scout (Wide Sweep)'
-    : hasScoutBird
-    ? 'Scout (Bird)'
-    : 'Scout (On-Foot)';
-  const scoutBtnTitle = hasWideSweep
-    ? 'Wide Sweep (3-hex vertex triangle): Click any distant hex to chart 3 mutually adjacent hexes, or an adjacent hex for On-Foot Scout (1 Food)'
-    : hasScoutBird
-    ? 'Click any hex to scout (1 Food adjacent On-Foot, or distance Food via Scout Bird)'
-    : 'Click an adjacent hex to On-Foot Scout (1 Food). Unlock Scouting T1 for long-range Scout Birds.';
-
   const { lockedCount, totalSurvivors } = getLockedInProgress(state);
 
   dom.topBar.innerHTML = `
@@ -353,29 +340,31 @@ function renderTopBar() {
         type="button"
         id="btn-scout-bird"
         class="btn btn-dark${ui.scoutMode ? ' btn-active' : ''}"
-        title="${escapeHtml(scoutBtnTitle)}"
+        title="Scout an adjacent hex (1 Food), or any hex once Scout Bird is unlocked"
         ${!isPlaying || isCurtained ? 'disabled' : ''}
-      >${scoutBtnLabel}</button>
+      >Scout</button>
 
       <button
         type="button"
         id="btn-outpost-mode"
         class="btn btn-dark${ui.outpostMode ? ' btn-active' : ''}"
-        title="Highlight adjacent revealed neutral hexes eligible for an Outpost (1 Food, 1 Wood)"
+        title="Highlight adjacent revealed neutral hexes to queue an Outpost (1 Food, 1 Wood)"
         ${!isPlaying || isCurtained ? 'disabled' : ''}
-      >Expand</button>
+      >Build Outpost</button>
 
       <button
         type="button"
         id="btn-trade-ledger"
         class="btn btn-dark${ui.activeModal === 'trade' ? ' btn-active' : ''}"
+        title="Propose or respond to truthful Intel Card &amp; resource trades"
         ${isCurtained || state.phase === 'gameover' ? 'disabled' : ''}
-      >Trade Ledger${tradeBadgeHtml}</button>
+      >Trade${tradeBadgeHtml}</button>
 
       <button
         type="button"
         id="btn-skill-tree"
         class="btn btn-dark${ui.activeModal === 'skill' ? ' btn-active' : ''}"
+        title="Unlock Scouting, Construction, and Warfare abilities"
         ${isCurtained ? 'disabled' : ''}
       >Skill Tree</button>
 
@@ -383,15 +372,15 @@ function renderTopBar() {
         type="button"
         id="btn-toggle-view"
         class="btn btn-dark btn-sm${ui.angledView ? ' btn-active' : ''}"
-        title="Toggle 2.5D angled tabletop perspective or flat 2D map"
+        title="Switch between angled 2.5D perspective and flat 2D map"
       >${ui.angledView ? 'Tilt: 2.5D' : 'Flat: 2D'}</button>
 
       <button
         type="button"
         id="btn-toggle-curtain"
         class="btn btn-dark btn-sm"
-        title="Toggle Privacy Hand-Off Curtain between turns"
-      >Curtain: ${state.privacyCurtainEnabled ? 'On' : 'Off'}</button>
+        title="Toggle the hotseat privacy screen between players when locking in turns"
+      >Pass-Screen: ${state.privacyCurtainEnabled ? 'On' : 'Off'}</button>
 
       <button
         type="button"
