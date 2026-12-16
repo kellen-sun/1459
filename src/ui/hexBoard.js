@@ -463,16 +463,17 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   renderDirectionalWalls(group, cx, cy, data.walls, isAngled);
 
   // Top: subtle coordinate label (e.g. D4)
+  const coordY = isAngled ? cy - 18.5 : cy - 28;
   group.appendChild(
     svgEl(
       'text',
       {
         x: cx,
-        y: cy - 28,
+        y: coordY,
         'text-anchor': 'middle',
         'dominant-baseline': 'central',
         'font-family': 'Cinzel, Georgia, serif',
-        'font-size': 9,
+        'font-size': isAngled ? 8.4 : 9,
         'font-weight': 700,
         fill: hasLiveVision ? '#251c15' : '#574331',
         opacity: hasLiveVision ? 0.92 : 0.82,
@@ -483,17 +484,19 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   );
 
   // Building icon (Capital / Upgraded Capital City / City / Outpost) at upper-left
+  const bldgX = isAngled ? cx - 20 : cx - 19;
+  const bldgY = isAngled ? cy - 10 : cy - 14.5;
   if (data.isCapital) {
     if (data.building === 'city') {
       // Gold-ringed crown for a Capital upgraded into a City
       group.appendChild(
         svgEl('circle', {
-          cx: cx - 19,
-          cy: cy - 14,
-          r: 9.2,
+          cx: bldgX,
+          cy: bldgY,
+          r: isAngled ? 7.6 : 9,
           fill: '#f9e49e',
           stroke: '#9c6615',
-          'stroke-width': 1.6,
+          'stroke-width': 1.5,
           'pointer-events': 'none',
         })
       );
@@ -501,11 +504,11 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
         svgEl(
           'text',
           {
-            x: cx - 19,
-            y: cy - 13.8,
+            x: bldgX,
+            y: bldgY + 0.2,
             'text-anchor': 'middle',
             'dominant-baseline': 'central',
-            'font-size': 12.5,
+            'font-size': isAngled ? 10.5 : 12.2,
             'pointer-events': 'none',
           },
           '👑'
@@ -516,11 +519,11 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
         svgEl(
           'text',
           {
-            x: cx - 19,
-            y: cy - 14,
+            x: bldgX,
+            y: bldgY,
             'text-anchor': 'middle',
             'dominant-baseline': 'central',
-            'font-size': 14,
+            'font-size': isAngled ? 12 : 14,
             'pointer-events': 'none',
           },
           '👑'
@@ -533,11 +536,17 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       svgEl(
         'text',
         {
-          x: cx - 19,
-          y: cy - 14,
+          x: bldgX,
+          y: bldgY,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
-          'font-size': data.building === 'city' ? 13 : 12,
+          'font-size': isAngled
+            ? data.building === 'city'
+              ? 11.5
+              : 10.5
+            : data.building === 'city'
+            ? 13
+            : 12,
           'pointer-events': 'none',
         },
         icon
@@ -545,17 +554,21 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     );
   }
 
-  // Distinct 3 Unclaimed Ruins at upper-right
+  // Distinct 3 Unclaimed Ruins at upper-right (clear of 2d6 roll token)
   if (data.relic && !data.relic.claimed) {
     const ruinStyle = RUIN_STYLES[data.relic.branchId] || DEFAULT_RUIN_STYLE;
+    const ruinX = isAngled ? cx + 23 : cx + 21;
+    const ruinY = isAngled ? cy - 10.5 : cy - 15;
+    const ruinR = isAngled ? 6.8 : 7.8;
+
     group.appendChild(
       svgEl('circle', {
-        cx: cx + 19,
-        cy: cy - 14,
-        r: 8.6,
+        cx: ruinX,
+        cy: ruinY,
+        r: ruinR,
         fill: ruinStyle.fill,
         stroke: ruinStyle.stroke,
-        'stroke-width': 1.4,
+        'stroke-width': 1.35,
         'pointer-events': 'none',
       })
     );
@@ -563,11 +576,11 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       svgEl(
         'text',
         {
-          x: cx + 19,
-          y: cy - 13.6,
+          x: ruinX,
+          y: ruinY + 0.3,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
-          'font-size': 10.5,
+          'font-size': isAngled ? 9.2 : 10.2,
           'font-weight': 800,
           fill: ruinStyle.textColor,
           'pointer-events': 'none',
@@ -577,21 +590,22 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     );
   }
 
-  // Center: single crisp resource icon + 2d6 roll token
+  // Center row: crisp resource icon slightly left + 2d6 roll token slightly right
+  const centerY = isAngled ? cy : cy - 1;
   if (data.resource && data.resource !== 'none') {
     const iconChar = RESOURCE_ICONS[data.resource] || '';
     const hasDice = data.diceNumber !== null && data.diceNumber !== undefined;
-    const iconX = hasDice ? cx - 13 : cx;
+    const iconX = hasDice ? cx - (isAngled ? 10.5 : 12) : cx;
 
     group.appendChild(
       svgEl(
         'text',
         {
           x: iconX,
-          y: cy - 1,
+          y: centerY,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
-          'font-size': 16,
+          'font-size': isAngled ? 14.5 : 16,
           'pointer-events': 'none',
         },
         iconChar
@@ -605,21 +619,22 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       const isCurrentRoll =
         isOwned && state.lastRoll && state.lastRoll.sum === data.diceNumber;
 
-      const tokenX = cx + 13;
-      const tokenY = cy - 1;
+      const tokenX = cx + (isAngled ? 10 : 11.5);
+      const tokenY = centerY;
+      const tokenR = isAngled ? 8.8 : 9.8;
 
       group.appendChild(
         svgEl('circle', {
           cx: tokenX,
           cy: tokenY,
-          r: 10.5,
+          r: tokenR,
           fill: isSeven ? '#e0b043' : '#f9f2e1',
           stroke: isCurrentRoll
             ? '#8c2620'
             : isSeven
             ? '#7d5610'
             : '#8a7352',
-          'stroke-width': isCurrentRoll ? 2.1 : isSeven ? 1.7 : 1.15,
+          'stroke-width': isCurrentRoll ? 2.1 : isSeven ? 1.65 : 1.15,
           'pointer-events': 'none',
         })
       );
@@ -633,7 +648,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
             'text-anchor': 'middle',
             'dominant-baseline': 'central',
             'font-family': 'Cinzel, Georgia, serif',
-            'font-size': 11,
+            'font-size': isAngled ? 10 : 10.8,
             'font-weight': 800,
             fill: isSeven ? '#1f140b' : isHighProb ? '#8c2620' : '#251c15',
             'pointer-events': 'none',
@@ -647,8 +662,8 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     group.appendChild(
       svgEl('circle', {
         cx,
-        cy: cy - 1,
-        r: 2.6,
+        cy: centerY,
+        r: 2.5,
         fill: '#9e8d74',
         opacity: 0.65,
         'pointer-events': 'none',
@@ -657,13 +672,25 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   }
 
   // Units badge (compact bottom pill showing non-zero counts: 🛡2 or 🛡1🏹1🐎1⚙1)
-  if (getTotalUnits(data.units) > 0) {
+  const hasUnits = getTotalUnits(data.units) > 0;
+  if (hasUnits) {
     const { text: unitText, partsCount } = formatUnitsBadge(data.units);
-    const badgeY = hasLiveVision ? cy + 19 : cy + 14.5;
+    const badgeY = isAngled ? cy + 14 : cy + 18;
+    const badgeH = isAngled ? 11.8 : 13.5;
     const badgeFill = unitOwnerColor || ownerColor || '#3d2c20';
     const badgeWidth =
-      partsCount === 1 ? 28 : partsCount === 2 ? 46 : partsCount === 3 ? 60 : 70;
-    const fontSize = partsCount >= 4 ? 7.4 : partsCount === 3 ? 8.2 : 9.2;
+      partsCount === 1 ? 26 : partsCount === 2 ? 44 : partsCount === 3 ? 58 : 68;
+    const fontSize = isAngled
+      ? partsCount >= 4
+        ? 6.8
+        : partsCount === 3
+        ? 7.5
+        : 8.4
+      : partsCount >= 4
+      ? 7.4
+      : partsCount === 3
+      ? 8.2
+      : 9.2;
 
     const unitGroup = svgEl('g', {
       opacity: movedThisYear ? 0.5 : 1,
@@ -673,14 +700,14 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     unitGroup.appendChild(
       svgEl('rect', {
         x: cx - badgeWidth / 2,
-        y: badgeY - 7,
+        y: badgeY - badgeH / 2,
         width: badgeWidth,
-        height: 14,
-        rx: 6,
-        ry: 6,
+        height: badgeH,
+        rx: 5.5,
+        ry: 5.5,
         fill: badgeFill,
         stroke: '#f8f2e4',
-        'stroke-width': 1.15,
+        'stroke-width': 1.1,
       })
     );
 
@@ -704,12 +731,18 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     group.appendChild(unitGroup);
   }
 
-  // Static Intel year pill at bottom-right (e.g. 1459)
-  if (!hasLiveVision && observedYear !== null && observedYear !== undefined) {
-    const pillX = cx + 10;
-    const pillY = cy + 27;
-    const pillW = 26;
-    const pillH = 10.5;
+  // Stale Intel year pill ONLY on non-live static intel from a past year (observedYear < state.year)
+  if (!hasLiveVision && isStale && observedYear !== null && observedYear !== undefined) {
+    const pillX = cx;
+    const pillY = isAngled
+      ? hasUnits
+        ? cy + 23
+        : cy + 15.5
+      : hasUnits
+      ? cy + 29
+      : cy + 21;
+    const pillW = 24;
+    const pillH = isAngled ? 9.5 : 10.5;
 
     group.appendChild(
       svgEl('rect', {
@@ -719,8 +752,8 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
         height: pillH,
         rx: 4,
         ry: 4,
-        fill: isStale ? '#59422a' : '#2f2217',
-        stroke: isStale ? '#b59467' : '#c99b3b',
+        fill: '#5c4124',
+        stroke: '#d4a238',
         'stroke-width': 0.85,
         'pointer-events': 'none',
       })
@@ -734,9 +767,9 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
           'font-family': 'Cinzel, Georgia, serif',
-          'font-size': 7.4,
+          'font-size': isAngled ? 6.8 : 7.4,
           'font-weight': 700,
-          fill: isStale ? '#e8d5b3' : '#f7e4b5',
+          fill: '#f5dfad',
           'pointer-events': 'none',
         },
         observedYear
