@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cartographer's Fog — 1426</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;800&family=Crimson+Pro:ital,wght@0,400;0,600;0,700;1,400&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./src/ui/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Banner: Year, Dice Roll, Turn Banner, Primary Actions -->
+    <header id="top-bar" class="top-bar"></header>
+
+    <!-- Main Play Area: Hex Map + Right Inspector / Chronicle -->
+    <main class="main-area">
+      <section class="board-stage">
+        <div id="phase-banner" class="phase-banner"></div>
+        <div id="board-container" class="board-container"></div>
+        <div id="board-legend" class="board-legend"></div>
+      </section>
+
+      <aside class="side-panel">
+        <div id="players-panel" class="panel-card"></div>
+        <div id="inspector-panel" class="panel-card inspector-panel"></div>
+        <div id="chronicle-panel" class="panel-card chronicle-panel"></div>
+      </aside>
+    </main>
+
+    <!-- Bottom Tray: Resource Stockpile + Tactile Hexagon Intel Cards -->
+    <footer id="bottom-hand" class="bottom-hand"></footer>
+  </div>
+
+  <!-- Modals -->
+  <div id="modal-root" class="modal-root hidden"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
