@@ -17,7 +17,12 @@ import { AXIAL_DIRS, getNeighborIds } from './engine/hex.js';
 import { hasSkill, canAfford } from './engine/skillTree.js';
 import { applyAction } from './engine/protocol.js';
 import { createOnlineClient } from './net/client.js';
-import { renderHexBoard } from './ui/hexBoard.js';
+import {
+  renderHexBoard,
+  zoomBoardBy,
+  resetBoardCamera,
+  focusBoardOnHex,
+} from './ui/hexBoard.js';
 import { renderBottomHand } from './ui/bottomHand.js';
 import { renderTradeModal } from './ui/tradeModal.js';
 import { renderSkillTreeModal } from './ui/skillTreeModal.js';
@@ -36,6 +41,7 @@ const RESOURCE_KEYS = ['food', 'wood', 'stone'];
 const dom = {
   topBar: document.getElementById('top-bar'),
   phaseBanner: document.getElementById('phase-banner'),
+  boardStage: document.querySelector('.board-stage'),
   boardContainer: document.getElementById('board-container'),
   boardLegend: document.getElementById('board-legend'),
   playersPanel: document.getElementById('players-panel'),
@@ -822,15 +828,64 @@ function renderBoardLegend() {
 }
 
 // ---------------- Board ----------------
+function ensureBoardZoomControls() {
+  if (!dom.boardStage) return null;
+  let controls = dom.boardStage.querySelector('.board-zoom-controls');
+  if (controls) return controls;
+
+  controls = document.createElement('div');
+  controls.className = 'board-zoom-controls';
+  controls.setAttribute('aria-label', 'Map camera controls');
+  controls.innerHTML = `
+    <button type="button" class="board-zoom-btn" data-zoom-action="in" title="Zoom In" aria-label="Zoom In">+</button>
+    <button type="button" class="board-zoom-btn" data-zoom-action="out" title="Zoom Out" aria-label="Zoom Out">−</button>
+    <button type="button" class="board-zoom-btn" data-zoom-action="reset" title="Reset View (Fit Map)" aria-label="Reset View (Fit Map)">⌖</button>
+    <button type="button" class="board-zoom-btn" data-zoom-action="capital" title="Center on Your Capital" aria-label="Center on Your Capital">👑</button>
+  `;
+
+  controls.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-zoom-action]');
+    if (!btn || btn.disabled) return;
+    const action = btn.getAttribute('data-zoom-action');
+    if (action === 'in') {
+      zoomBoardBy(1.25);
+    } else if (action === 'out') {
+      zoomBoardBy(0.8);
+    } else if (action === 'reset') {
+      resetBoardCamera();
+    } else if (action === 'capital') {
+      const viewer = getViewerPlayer(state);
+      if (viewer?.capitalHexId) {
+        focusBoardOnHex(viewer.capitalHexId, state, ui.angledView, 1.75);
+      }
+    }
+  });
+
+  dom.boardStage.appendChild(controls);
+  return controls;
+}
+
+function renderBoardZoomControls(isCurtained, viewer) {
+  const controls = ensureBoardZoomControls();
+  if (!controls) return;
+  controls.classList.toggle('hidden', Boolean(isCurtained));
+  const capitalBtn = controls.querySelector('[data-zoom-action="capital"]');
+  if (capitalBtn) {
+    capitalBtn.disabled = !viewer?.capitalHexId;
+  }
+}
+
 function renderBoard() {
   const isCurtained = Boolean(mode !== 'online' && state.awaitingHandoff && ui.activeModal !== 'lobby');
+  const viewer = getViewerPlayer(state);
+  renderBoardZoomControls(isCurtained, viewer);
+
   if (isCurtained) {
     dom.boardContainer.classList.remove('angled-view');
     dom.boardContainer.innerHTML = `<div class="veiled-message">Cartographer's Map Sealed</div>`;
     return;
   }
 
-  const viewer = getViewerPlayer(state);
   const { moveTargets, bombardTargets } = getActiveActionTargets();
   const draftStep = getViewerDraftStep(viewer);
   const boardState =
@@ -878,7 +933,10 @@ function renderHand() {
       sortMode: ui.sortMode,
     },
     {
-      onSelectHex: handleSelectHex,
+      onSelectHex: (hexId) => {
+        handleSelectHex(hexId);
+        focusBoardOnHex(hexId, state, ui.angledView, 0);
+      },
       onHoverCard: handleHoverCard,
       onChangeSort: (mode) => {
         ui.sortMode = mode;
