@@ -53,7 +53,27 @@ game/
 
 ---
 
-## 4. Planned Future Architecture Upgrades (Post-Playtest Backlog)
+## 4. Online Multiplayer Protocol Contract (`T-014`)
+
+To allow parallel development of the protocol filter (`T-014A`), Node room server (`T-014B`), browser WebSocket client (`T-014C`), and dual-mode UI (`T-014D`), all four modules share this exact contract:
+
+* **WebSocket Endpoint:** `ws://<host>/ws` (or `wss://` in production) on the same HTTP server serving `index.html` and `src/`.
+* **Client → Server Messages:**
+  * `{ type: 'CREATE_ROOM', playerName, maxPlayers }` (`maxPlayers`: 2–4)
+  * `{ type: 'JOIN_ROOM', roomCode, playerName, sessionToken? }`
+  * `{ type: 'START_MATCH' }` (host only, when ≥2 players joined)
+  * `{ type: 'ACTION', action }` (where `action` is `{ type: 'SCOUT_HEX' | 'QUEUE_MARCH' | 'LOCK_IN_YEAR' | ..., ...payload }`)
+* **Server → Client Messages:**
+  * `{ type: 'ROOM_UPDATE', roomCode, hostPlayerId, yourPlayerId, sessionToken, started, maxPlayers, seats: [{ playerId, name, houseName, color, connected }] }`
+  * `{ type: 'STATE_UPDATE', view }` (where `view = getPlayerView(state, yourPlayerId)` — strictly Fog-of-War filtered!)
+  * `{ type: 'ACTION_ERROR', error }`
+* **Engine Exports (`src/engine/protocol.js`):**
+  * `getPlayerView(state, playerId)` → sanitized per-player view (unseen tiles stripped to `{ id, label, q, r }`; rival resources/queuedOrders/draftRanks stripped; rival `intelCardMeta` exposes only `[{ hexId, label, observedYear }]` for truthful trade requests).
+  * `applyAction(state, playerId, action)` → `{ ok, error?, ... }`
+
+---
+
+## 5. Planned Future Architecture Upgrades (Post-Playtest Backlog)
 
 * **Domain-Split Engine Modules:** Split `src/engine/gameEngine.js` into focused, ~150-line modules (`draft.js`, `economy.js`, `combat.js`, `trade.js`, `vision.js`) for easier maintenance and parallel sub-agent ownership.
 * **Client / Server / Shared Split (`shared/engine/`, `client/`, `server/`):** Move the headless engine into `shared/engine/` so an authoritative WebSocket room server (e.g., Cloudflare Workers / Durable Objects or Node `ws`) and the browser client share the exact same rules with cheat-proof server-enforced Fog of War.

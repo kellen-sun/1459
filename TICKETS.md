@@ -209,6 +209,40 @@
 
 ---
 
+## Wave 9 — Online Multiplayer & Skill Tree Polish (High-Concurrency Split)
+
+> **Parallel Strategy:** Wave 9A runs **4 concurrent sub-agents** on 4 isolated git worktrees (`T-014A`, `T-014B`, `T-014C`, `T-029`) with **zero file overlap** against the shared protocol contract in `ARCHITECTURE.md` Section 4. Wave 9B wires the dual-mode Lobby & Controller (`T-014D`) and verifies multi-client WebSocket play (`T-014E`).
+
+### Wave 9A — 4 Concurrent Worktrees (Zero File Overlap)
+
+#### T-014A — Fog-of-War View Filter & Uniform Action Dispatcher
+* **Owner Files:** `src/engine/protocol.js`, `tests/protocol.test.js`
+* **Scope:** Implement `getPlayerView(state, playerId)` (strict cheat-proof Fog-of-War sanitization) and `applyAction(state, playerId, action)` covering all Draft, Economy, Scouting, WEGO Queue, Trade, and Lock-In commands, plus unit tests verifying zero secret leaks.
+
+#### T-014B — Authoritative Node.js WebSocket Room Server
+* **Owner Files:** `package.json`, `server/roomManager.js`, `server/server.js`
+* **Scope:** Single-dependency (`ws`) Node server serving static files (`index.html`, `src/`) + `/ws` rooms with 4-letter codes, seat claiming, reconnect session tokens, and per-player `getPlayerView` broadcasts (ready for `localhost` multi-tab testing and Render/Railway/Fly.io deploy).
+
+#### T-014C — Browser WebSocket Client Adapter
+* **Owner Files:** `src/net/client.js`
+* **Scope:** Clean WebSocket client (`createOnlineClient`) handling `createRoom`, `joinRoom`, `startMatch`, `sendAction`, connection status, and `sessionStorage` reconnect tokens.
+
+#### T-029 — Skill Tree Modal Polish (Remove Redundant Depth Pill)
+* **Owner Files:** `src/ui/skillTreeModal.js`
+* **Scope:** Remove the unnecessary `"Depth 3"` pill from branch headers in `skillTreeModal.js`.
+
+### Wave 9B — Integration & Multi-Client Verification (After Wave 9A Merges)
+
+#### T-014D — Online Room Lobby & Dual-Mode App Controller
+* **Owner Files:** `src/main.js`, `src/ui/styles.css`
+* **Scope:** Add **Local Hotseat** vs. **Online Room (Create / Join 4-letter code)** in the Lobby, waiting room roster + Start Match button, simultaneous online Turn 0 Draft support, and routing actions through `applyAction` (local) or `onlineClient.sendAction` (online).
+
+#### T-014E — Automated Multi-Client WebSocket Verification
+* **Owner Files:** `tests/multiplayer.test.js`
+* **Scope:** Spin up `server/server.js` with 2 WebSocket clients, run Create/Join/Start → Turn 0 Draft → verify zero Fog-of-War leaks over the wire → simultaneous WEGO order lock-in → Year `1459 → 1460` resolution.
+
+---
+
 ## Completed & Future Backlog
 
 * **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
@@ -216,7 +250,6 @@
   * Render actual **SVG dice faces with dot pips** (1–6) in the top-left instead of plain digits.
   * Rename ambiguous top-bar buttons to crystal-clear labels with hover tooltips: `Expand` → `Build Outpost`, `Trade Ledger` → `Trade`, `Curtain: On/Off` → `Pass-Screen: On/Off` (explaining hotseat privacy screen on turn hand-off), `Scout (On-Foot)` → `Scout`.
   * Keep *"Anno Domini 1459"*, while trimming fluffier frontier prose across `gameEngine.js`, `main.js`, and modals for crisp, scannable copy.
-* **T-014 — Online Multiplayer Backend & Client/Server/Shared Split:** Restructure into `shared/engine/`, `client/`, and `server/` (e.g., Cloudflare Workers / Durable Objects or Node `ws`) with room codes and cheat-proof server-enforced Fog of War (`getPlayerView`).
 * **T-022 — Engine Domain Modularization:** Split `src/engine/gameEngine.js` into focused domain modules (`draft.js`, `economy.js`, `combat.js`, `trade.js`, `vision.js`) so multiple engine sub-agents can work in parallel cleanly.
 * **T-023 — TypeScript Migration (Post-Rule-Stabilization):** Migrate `shared/engine/`, `client/`, and `server/` to TypeScript for end-to-end compile-time type safety once gameplay rules settle.
 * **T-015 — Competitive Elo Rating & Achievements:** Persistent match history, Elo calculation, and milestone achievements.
