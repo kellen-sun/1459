@@ -21,11 +21,14 @@ import { refreshPassiveVisionIntel } from './vision.js';
 
 /**
  * Rolls 2d6 for the current Year and distributes resource harvests to all surviving players.
+ * @param {import('./types.d.ts').GameState} state
+ * @returns {{ roll: import('./types.d.ts').DiceRoll; gainsByPlayer: Record<string, import('./types.d.ts').Resources> }}
  */
 export function startYearRollAndHarvest(state) {
   const roll = roll2d6();
   state.lastRoll = roll;
 
+  /** @type {Record<string, import('./types.d.ts').Resources>} */
   const gainsByPlayer = {};
   for (const p of state.players) {
     gainsByPlayer[p.id] = { food: 0, wood: 0, stone: 0 };
@@ -63,6 +66,10 @@ export function startYearRollAndHarvest(state) {
 
 /**
  * Claim the annual Capital Baseline Tithe (+1 of chosen resource: 'food' | 'wood' | 'stone').
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {import('./types.d.ts').ResourceType} resource
+ * @returns {import('./types.d.ts').ActionResult<{ resource: import('./types.d.ts').ResourceType }>}
  */
 export function claimCapitalTithe(state, playerId, resource) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -83,6 +90,11 @@ export function claimCapitalTithe(state, playerId, resource) {
 
 /**
  * Royal Merchant 3:1 fallback exchange (trade 3 of giveResource for 1 of getResource).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {import('./types.d.ts').ResourceType} giveResource
+ * @param {import('./types.d.ts').ResourceType} getResource
+ * @returns {import('./types.d.ts').ActionResult<{ giveResource: import('./types.d.ts').ResourceType; getResource: import('./types.d.ts').ResourceType }>}
  */
 export function merchantExchange(state, playerId, giveResource, getResource) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -109,10 +121,15 @@ export function merchantExchange(state, playerId, giveResource, getResource) {
 
 /**
  * Unlock the next tier in a Skill Tree branch.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {import('./types.d.ts').BranchId} branchId
+ * @returns {import('./types.d.ts').ActionResult<{ node: import('./types.d.ts').SkillTierNode }>}
  */
 export function unlockSkillTier(state, playerId, branchId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Not in active play.' };
   const player = getPlayerById(state, playerId);
+  if (!player || player.eliminated) return { ok: false, error: 'Invalid player.' };
   const nextNode = getNextTierNode(player, branchId);
   if (!nextNode) return { ok: false, error: 'Branch already mastered.' };
   if (!canAfford(player.resources, nextNode.cost)) {
@@ -133,6 +150,10 @@ export function unlockSkillTier(state, playerId, branchId) {
 
 /**
  * Build an Outpost on an adjacent neutral hex that the player holds an Intel Card for (1 Food, 1 Wood).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} hexId
+ * @returns {import('./types.d.ts').ActionResult}
  */
 export function buildOutpost(state, playerId, hexId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -173,6 +194,10 @@ export function buildOutpost(state, playerId, hexId) {
 
 /**
  * Upgrade an owned Outpost (including your Capital) into a City (requires Construction Tier 2, 2 Wood + 2 Stone).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} hexId
+ * @returns {import('./types.d.ts').ActionResult}
  */
 export function buildCity(state, playerId, hexId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -201,6 +226,11 @@ export function buildCity(state, playerId, hexId) {
 
 /**
  * Build a directional Wall segment on one of the 6 edges (0..5) of an owned hex (requires Construction Tier 1, 1 Stone).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} hexId
+ * @param {number} edgeIndex
+ * @returns {import('./types.d.ts').ActionResult<{ edgeIndex: number }>}
  */
 export function buildEdgeWall(state, playerId, hexId, edgeIndex) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -234,6 +264,11 @@ export function buildEdgeWall(state, playerId, hexId, edgeIndex) {
 
 /**
  * Recruit a unit ('infantry' | 'archers' | 'cavalry' | 'siege') on an owned hex.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} hexId
+ * @param {import('./types.d.ts').UnitType} unitType
+ * @returns {import('./types.d.ts').ActionResult<{ unitType: import('./types.d.ts').UnitType; count: number }>}
  */
 export function recruitUnit(state, playerId, hexId, unitType) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };

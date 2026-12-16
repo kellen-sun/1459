@@ -3,6 +3,7 @@
  * + 3 Ancient Ruins that unlock an entire branch for free when claimed.
  */
 
+/** @type {Record<import('./types.d.ts').BranchId, import('./types.d.ts').SkillBranch>} */
 export const SKILL_BRANCHES = {
   scouting: {
     id: 'scouting',
@@ -99,24 +100,46 @@ export const SKILL_BRANCHES = {
   },
 };
 
+/** @type {import('./types.d.ts').SkillBranch[]} */
 export const BRANCH_LIST = Object.values(SKILL_BRANCHES);
 
+/**
+ * @param {import('./types.d.ts').BranchId} branchId
+ * @returns {number}
+ */
 export function getBranchMaxTier(branchId) {
   const branch = SKILL_BRANCHES[branchId];
   return branch ? branch.tiers.length : 0;
 }
 
+/**
+ * @param {import('./types.d.ts').PlayerState | null | undefined} player
+ * @param {import('./types.d.ts').BranchId} branchId
+ * @param {number} tier
+ * @returns {boolean}
+ */
 export function hasSkill(player, branchId, tier) {
-  return (player.skills[branchId] || 0) >= tier;
+  return (player?.skills?.[branchId] || 0) >= tier;
 }
 
+/**
+ * @param {import('./types.d.ts').PlayerState | null | undefined} player
+ * @param {import('./types.d.ts').BranchId} branchId
+ * @returns {import('./types.d.ts').SkillTierNode | null}
+ */
 export function getNextTierNode(player, branchId) {
+  if (!player) return null;
   const current = player.skills[branchId] || 0;
   const branch = SKILL_BRANCHES[branchId];
   if (!branch || current >= branch.tiers.length) return null;
   return branch.tiers[current];
 }
 
+/**
+ * @param {import('./types.d.ts').Resources} resources
+ * @param {Partial<import('./types.d.ts').Resources>} cost
+ * @returns {boolean}
+ */
 export function canAfford(resources, cost) {
   return (
     resources.food >= (cost.food || 0) &&
@@ -125,6 +148,10 @@ export function canAfford(resources, cost) {
   );
 }
 
+/**
+ * @param {import('./types.d.ts').Resources} resources
+ * @param {Partial<import('./types.d.ts').Resources>} cost
+ */
 export function deductCost(resources, cost) {
   resources.food -= cost.food || 0;
   resources.wood -= cost.wood || 0;

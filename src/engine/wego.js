@@ -33,6 +33,8 @@ let nextOrderId = 1;
 
 /**
  * End current player's turn; advances to next surviving player, or rolls a new Year!
+ * @param {import('./types.d.ts').GameState} state
+ * @returns {import('./types.d.ts').ActionResult<{ wrappedYear: boolean }>}
  */
 export function endPlayerTurn(state) {
   if (state.phase !== 'playing') return { ok: false, error: 'Cannot end turn now.' };
@@ -71,6 +73,11 @@ export function endPlayerTurn(state) {
 /**
  * Queue a directional Stone Wall segment for Phase A resolution.
  * Immediately reserves 1 Stone from player.resources (refunded on cancel).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} hexId
+ * @param {number} edgeIndex
+ * @returns {import('./types.d.ts').ActionResult<{ order: import('./types.d.ts').QueuedOrder }>}
  */
 export function queueBuildEdgeWall(state, playerId, hexId, edgeIndex) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -105,6 +112,7 @@ export function queueBuildEdgeWall(state, playerId, hexId, edgeIndex) {
   }
 
   deductCost(player.resources, BUILD_COSTS.wallEdge);
+  /** @type {import('./types.d.ts').QueuedOrder} */
   const order = {
     id: `order_${nextOrderId++}`,
     type: 'wall',
@@ -119,6 +127,10 @@ export function queueBuildEdgeWall(state, playerId, hexId, edgeIndex) {
 /**
  * Queue an Outpost build on an adjacent neutral hex for Phase A resolution.
  * Immediately reserves 1 Food + 1 Wood from player.resources (refunded on cancel or bounce).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} hexId
+ * @returns {import('./types.d.ts').ActionResult<{ order: import('./types.d.ts').QueuedOrder }>}
  */
 export function queueBuildOutpost(state, playerId, hexId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -155,6 +167,7 @@ export function queueBuildOutpost(state, playerId, hexId) {
   }
 
   deductCost(player.resources, BUILD_COSTS.outpost);
+  /** @type {import('./types.d.ts').QueuedOrder} */
   const order = {
     id: `order_${nextOrderId++}`,
     type: 'outpost',
@@ -168,6 +181,11 @@ export function queueBuildOutpost(state, playerId, hexId) {
 /**
  * Queue an Archer bombardment for Phase B resolution.
  * Replaces any existing queued bombard order from fromHexId for this player.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} fromHexId
+ * @param {string} toHexId
+ * @returns {import('./types.d.ts').ActionResult<{ order: import('./types.d.ts').QueuedOrder }>}
  */
 export function queueBombard(state, playerId, fromHexId, toHexId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -191,6 +209,7 @@ export function queueBombard(state, playerId, fromHexId, toHexId) {
   player.queuedOrders = player.queuedOrders.filter(
     (o) => !(o.type === 'bombard' && o.fromHexId === fromHexId)
   );
+  /** @type {import('./types.d.ts').QueuedOrder} */
   const order = {
     id: `order_${nextOrderId++}`,
     type: 'bombard',
@@ -204,6 +223,11 @@ export function queueBombard(state, playerId, fromHexId, toHexId) {
 /**
  * Queue a March order for Phase C resolution.
  * Replaces any existing queued march order from fromHexId for this player.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} fromHexId
+ * @param {string} toHexId
+ * @returns {import('./types.d.ts').ActionResult<{ order: import('./types.d.ts').QueuedOrder }>}
  */
 export function queueMarch(state, playerId, fromHexId, toHexId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -227,6 +251,7 @@ export function queueMarch(state, playerId, fromHexId, toHexId) {
   player.queuedOrders = player.queuedOrders.filter(
     (o) => !(o.type === 'march' && o.fromHexId === fromHexId)
   );
+  /** @type {import('./types.d.ts').QueuedOrder} */
   const order = {
     id: `order_${nextOrderId++}`,
     type: 'march',
@@ -239,6 +264,10 @@ export function queueMarch(state, playerId, fromHexId, toHexId) {
 
 /**
  * Cancel a queued order before lock-in and refund any reserved resources.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} orderId
+ * @returns {import('./types.d.ts').ActionResult<{ order: import('./types.d.ts').QueuedOrder }>}
  */
 export function cancelQueuedOrder(state, playerId, orderId) {
   const player = getPlayerById(state, playerId);
@@ -261,6 +290,8 @@ export function cancelQueuedOrder(state, playerId, orderId) {
 
 /**
  * Returns { lockedCount, totalSurvivors } for the current WEGO planning year.
+ * @param {import('./types.d.ts').GameState} state
+ * @returns {{ lockedCount: number; totalSurvivors: number }}
  */
 export function getLockedInProgress(state) {
   const survivors = state.players.filter((p) => !p.eliminated);
@@ -274,9 +305,12 @@ export function getLockedInProgress(state) {
  *   Phase B: Simultaneous Archer Bombardments (all rolls computed before applying losses)
  *   Phase C: Simultaneous Marches & Combat (Wall check → Head-on crossings → Shared destinations → Standard marches)
  * Then resets queues/locks, increments state.year, and triggers startYearRollAndHarvest (unless gameover).
+ * @param {import('./types.d.ts').GameState} state
+ * @returns {import('./types.d.ts').ActionResult<{ year: number; phase: import('./types.d.ts').GamePhase }>}
  */
 export function resolveSimultaneousYear(state) {
-  if (state.phase !== 'playing') {
+  const initialPhase = state.phase;
+  if (initialPhase !== 'playing') {
     return { ok: false, error: 'Game is not in active play.' };
   }
 
@@ -303,6 +337,7 @@ export function resolveSimultaneousYear(state) {
   }
 
   // A2: Outposts grouped by target hexId (2+ players on same neutral hex bounce & refund)
+  /** @type {Map<string, Array<{ player: import('./types.d.ts').PlayerState; order: Extract<import('./types.d.ts').QueuedOrder, { type: 'outpost' }> }>>} */
   const outpostGroups = new Map();
   for (const p of state.players) {
     if (p.eliminated) continue;
@@ -351,6 +386,7 @@ export function resolveSimultaneousYear(state) {
   // -------------------------------------------------------------------------
   // Phase B — Simultaneous Archer Bombardments
   // -------------------------------------------------------------------------
+  /** @type {Array<{ player: import('./types.d.ts').PlayerState; defender: import('./types.d.ts').PlayerState | null; from: import('./types.d.ts').HexTile; to: import('./types.d.ts').HexTile; fromHexId: string; toHexId: string; atkRoll: import('./types.d.ts').DiceRoll; defRoll: import('./types.d.ts').DiceRoll; archerCount: number; defUnits: number; atk: number; def: number; rawLosses: number }>} */
   const bombardShots = [];
   for (const p of state.players) {
     if (p.eliminated) continue;
@@ -434,6 +470,7 @@ export function resolveSimultaneousYear(state) {
   // -------------------------------------------------------------------------
   // Phase C — Simultaneous Marches & Combat
   // -------------------------------------------------------------------------
+  /** @type {Array<{ player: import('./types.d.ts').PlayerState; order: Extract<import('./types.d.ts').QueuedOrder, { type: 'march' }>; fromHexId: string; toHexId: string; from: import('./types.d.ts').HexTile; to: import('./types.d.ts').HexTile; handled: boolean }>} */
   const marchEntries = [];
   for (const p of state.players) {
     if (p.eliminated) continue;
@@ -592,6 +629,7 @@ export function resolveSimultaneousYear(state) {
   }
 
   // C3: Shared Destination (A → C and B → C by 2+ different players)
+  /** @type {Map<string, typeof marchEntries>} */
   const destGroups = new Map();
   for (const entry of marchEntries) {
     if (entry.handled || entry.player.eliminated) continue;
@@ -740,9 +778,13 @@ export function resolveSimultaneousYear(state) {
 /**
  * Lock in playerId's queued orders for the current WEGO planning Year.
  * When the final surviving House locks in, automatically calls resolveSimultaneousYear(state).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @returns {import('./types.d.ts').ActionResult<{ resolvedYear: boolean }>}
  */
 export function lockInYearOrders(state, playerId) {
-  if (state.phase !== 'playing') {
+  const initialPhase = state.phase;
+  if (initialPhase !== 'playing') {
     return { ok: false, error: 'Game is not in active play.' };
   }
   const player = getPlayerById(state, playerId);
@@ -776,6 +818,9 @@ export function lockInYearOrders(state, playerId) {
 
 /**
  * Undo a player's WEGO Year lock-in before the final surviving House locks in.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @returns {import('./types.d.ts').ActionResult}
  */
 export function unlockYearOrders(state, playerId) {
   if (state.phase !== 'playing') {

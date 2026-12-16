@@ -17,6 +17,12 @@ import {
 } from './state.js';
 import { refreshPassiveVisionIntel } from './vision.js';
 
+/**
+ * @param {import('./types.d.ts').UnitRoster} units
+ * @param {number} count
+ * @param {import('./types.d.ts').UnitType[]} [order]
+ * @returns {number}
+ */
 export function applyUnitLosses(units, count, order = ['infantry', 'cavalry', 'archers', 'siege']) {
   let remaining = Math.max(0, count);
   let removed = 0;
@@ -31,6 +37,10 @@ export function applyUnitLosses(units, count, order = ['infantry', 'cavalry', 'a
   return removed;
 }
 
+/**
+ * @param {import('./types.d.ts').UnitRoster | null | undefined} units
+ * @returns {number}
+ */
 export function computeUnitPower(units) {
   if (!units) return 0;
   return (
@@ -41,6 +51,11 @@ export function computeUnitPower(units) {
   );
 }
 
+/**
+ * @param {import('./types.d.ts').HexTile} from
+ * @param {number} dist
+ * @returns {{ moving: import('./types.d.ts').UnitRoster; remaining: import('./types.d.ts').UnitRoster }}
+ */
 export function splitMarchStack(from, dist) {
   if (dist === 2) {
     return {
@@ -64,6 +79,13 @@ export function splitMarchStack(from, dist) {
   };
 }
 
+/**
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {import('./types.d.ts').HexTile} from
+ * @param {import('./types.d.ts').HexTile} to
+ * @returns {boolean}
+ */
 export function isMarchBlockedByWall(state, playerId, from, to) {
   const dist = hexDistance(from, to);
   if (dist === 1) {
@@ -89,6 +111,10 @@ export function isMarchBlockedByWall(state, playerId, from, to) {
 /**
  * Returns true if moving from fromTile into adjacent toTile crosses an enemy hard-block Stone Wall
  * on toTile's edge facing fromTile.
+ * @param {import('./types.d.ts').HexTile | null | undefined} fromTile
+ * @param {import('./types.d.ts').HexTile | null | undefined} toTile
+ * @param {string} playerId
+ * @returns {boolean}
  */
 export function isEdgeBlockedByEnemyWall(fromTile, toTile, playerId) {
   if (!fromTile || !toTile) return false;
@@ -107,6 +133,10 @@ export function isEdgeBlockedByEnemyWall(fromTile, toTile, playerId) {
  * Returns valid march targets (1-hex for all units respecting hard-block walls unless Siege is present,
  * plus 2-hex for Cavalry through unblocked, unwalled hexes)
  * and valid Archer bombardment targets (adjacent enemy hexes, shooting over walls).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} fromHexId
+ * @returns {{ moveTargets: string[]; bombardTargets: string[] }}
  */
 export function getValidMarchTargets(state, playerId, fromHexId) {
   if (state.phase !== 'playing') return { moveTargets: [], bombardTargets: [] };
@@ -164,6 +194,11 @@ export function getValidMarchTargets(state, playerId, fromHexId) {
 /**
  * Archer ranged bombardment from an adjacent hex occupied by friendly Archers (1 hex away).
  * Shoots over walls — ignores hard-block walls!
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} fromHexId
+ * @param {string} toHexId
+ * @returns {import('./types.d.ts').ActionResult<{ hit: boolean; losses: number; summary: string }>}
  */
 export function bombardHex(state, playerId, fromHexId, toHexId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Not in active play.' };
@@ -238,6 +273,11 @@ export function bombardHex(state, playerId, fromHexId, toHexId) {
  * - Distance 1: entire stack moves together (blocked by enemy walls unless Siege is present).
  * - Distance 2: Cavalry-only raid through an unblocked, unwalled intermediate hex.
  * Handles reinforcement, neutral occupation (NO auto-claim!), Ruin capture, Siege wall-breaking, and 2d6 combat.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} playerId
+ * @param {string} fromHexId
+ * @param {string} toHexId
+ * @returns {import('./types.d.ts').ActionResult<{ outcome: 'reinforce' | 'occupy' | 'victory' | 'defeat'; hitWall?: boolean; wallBreached?: boolean; summary?: string }>}
  */
 export function marchArmy(state, playerId, fromHexId, toHexId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Not in active play.' };
@@ -480,6 +520,11 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
   }
 }
 
+/**
+ * @param {import('./types.d.ts').GameState} state
+ * @param {import('./types.d.ts').PlayerState} loser
+ * @param {import('./types.d.ts').PlayerState} conqueror
+ */
 export function eliminatePlayer(state, loser, conqueror) {
   loser.eliminated = true;
   loser.capitalHexId = null;

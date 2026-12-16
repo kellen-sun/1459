@@ -13,10 +13,14 @@ const DRAFT_ORDINALS = ['1st', '2nd', '3rd', '4th', '5th'];
 
 /**
  * Turn 0 Draft: Scout a hex (up to 5).
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} hexId
+ * @returns {import('./types.d.ts').ActionResult}
  */
 export function draftScoutHex(state, hexId) {
   if (state.phase !== 'draft_scout') return { ok: false, error: 'Not in scout draft phase.' };
   const player = getActivePlayer(state);
+  if (!player) return { ok: false, error: 'Invalid active player.' };
   const tile = state.tiles[hexId];
   if (!tile) return { ok: false, error: 'Invalid hex.' };
   if (player.draftScoutedIds.includes(hexId)) {
@@ -37,12 +41,16 @@ export function draftScoutHex(state, hexId) {
 
 /**
  * Turn 0 Draft: Toggle a scouted hex in the active player's top-3 Capital ranking.
+ * @param {import('./types.d.ts').GameState} state
+ * @param {string} hexId
+ * @returns {import('./types.d.ts').ActionResult<{ rankedIds: string[] }>}
  */
 export function toggleCapitalRank(state, hexId) {
   if (state.phase !== 'draft_rank') {
     return { ok: false, error: 'Not in capital ranking phase.' };
   }
   const player = getActivePlayer(state);
+  if (!player) return { ok: false, error: 'Invalid active player.' };
   if (!player.draftScoutedIds.includes(hexId)) {
     return { ok: false, error: 'Choose one of your 5 scouted hexes to rank.' };
   }
@@ -64,12 +72,15 @@ export function toggleCapitalRank(state, hexId) {
 /**
  * Turn 0 Draft: Confirm the active player's 3 ranked Capital choices.
  * Advances to the next player's draft, or resolves all Capitals simultaneously after the last player.
+ * @param {import('./types.d.ts').GameState} state
+ * @returns {import('./types.d.ts').ActionResult}
  */
 export function confirmCapitalRanks(state) {
   if (state.phase !== 'draft_rank') {
     return { ok: false, error: 'Not in capital ranking phase.' };
   }
   const player = getActivePlayer(state);
+  if (!player) return { ok: false, error: 'Invalid active player.' };
   if (player.draftRankedIds.length !== 3) {
     return { ok: false, error: 'Rank 3 of your 5 scouted hexes before confirming.' };
   }
@@ -91,6 +102,7 @@ export function confirmCapitalRanks(state) {
 /**
  * Simultaneously resolves starting Capitals for all players from their secret preference lists,
  * enforcing >= 2 hex spacing wherever possible while minimizing preference cost.
+ * @param {import('./types.d.ts').GameState} state
  */
 export function resolveSimultaneousCapitals(state) {
   const players = state.players;
@@ -100,8 +112,11 @@ export function resolveSimultaneousCapitals(state) {
     return [...ranked, ...fallback];
   });
 
+  /** @type {{ score: number; assignment: Array<{ hexId: string; rankIdx: number }> } | null} */
   let bestSpaced = null;
+  /** @type {{ score: number; assignment: Array<{ hexId: string; rankIdx: number }> } | null} */
   let bestDistinct = null;
+  /** @type {Array<{ hexId: string; rankIdx: number }>} */
   const current = [];
 
   function search(playerIdx, costSoFar) {
