@@ -443,6 +443,52 @@ test('applyAction: preserves sequential local hotseat draft when onlineSimultane
   assertEq(state.phase, 'draft_scout', 'hotseat resets to draft_scout for p2');
 });
 
+test('applyAction: UNLOCK_YEAR bypasses lockedInYear guard, allows editing/queueing, and refreshes owned Intel Cards on Year 1459 -> 1460', () => {
+  const state = createPlayingState(2, [hexKey(-2, 0), hexKey(2, 0)]);
+  const [p1, p2] = state.players;
+  const p1CapId = p1.capitalHexId;
+  const p1AdjId = hexKey(-1, 0);
+  const distantScoutId = hexKey(0, 2);
+
+  p1.resources = { food: 10, wood: 10, stone: 10 };
+  p1.intelCards[p1AdjId] = createIntelSnapshot(state.tiles[p1AdjId], START_YEAR);
+  p1.intelCards[distantScoutId] = createIntelSnapshot(state.tiles[distantScoutId], START_YEAR);
+
+  // UNLOCK_YEAR fails if not yet locked in
+  assertEq(applyAction(state, 'p1', { type: 'UNLOCK_YEAR' }).ok, false, 'UNLOCK_YEAR rejected before lock-in');
+
+  // P1 locks in -> normal actions rejected, but UNLOCK_YEAR succeeds!
+  assertEq(applyAction(state, 'p1', { type: 'LOCK_IN_YEAR' }).ok, true, 'p1 locks in');
+  assertEq(
+    applyAction(state, 'p1', { type: 'QUEUE_OUTPOST', hexId: p1AdjId }).ok,
+    false,
+    'QUEUE_OUTPOST rejected while locked in'
+  );
+
+  const unlockRes = applyAction(state, 'p1', { type: 'UNLOCK_YEAR' });
+  assertEq(unlockRes.ok, true, 'UNLOCK_YEAR succeeds while locked in');
+  assertEq(p1.lockedInYear, false, 'p1 unlocked');
+
+  // P1 can now edit/queue orders again and re-lock in
+  const qOutpost = applyAction(state, 'p1', { type: 'QUEUE_OUTPOST', hexId: p1AdjId });
+  assertEq(qOutpost.ok, true, 'p1 queues outpost after UNLOCK_YEAR');
+  assertEq(applyAction(state, 'p1', { type: 'LOCK_IN_YEAR' }).resolvedYear, false, 'p1 re-locks in');
+
+  // P2 locks in -> Year resolves 1459 -> 1460
+  const lock2 = applyAction(state, 'p2', { type: 'LOCK_IN_YEAR' });
+  assertEq(lock2.ok, true, 'p2 locks in');
+  assertEq(lock2.resolvedYear, true, 'year resolves on final lock-in');
+  assertEq(state.year, START_YEAR + 1, 'year advanced 1459 -> 1460');
+
+  // Verify via sanitized getPlayerView that Capital & new Outpost Intel Cards refreshed to 1460,
+  // while distant non-live scouted hex remains at 1459
+  const viewP1 = getPlayerView(state, 'p1');
+  const vP1 = viewP1.players.find((p) => p.id === 'p1');
+  assertEq(vP1.intelCards[p1CapId].observedYear, START_YEAR + 1, 'view Capital Intel Card updated to 1460');
+  assertEq(vP1.intelCards[p1AdjId].observedYear, START_YEAR + 1, 'view Outpost Intel Card updated to 1460');
+  assertEq(vP1.intelCards[distantScoutId].observedYear, START_YEAR, 'view distant non-live Intel Card stayed 1459');
+});
+
 // ---------------------------------------------------------------------------
 // Summary & Exit Status
 // ---------------------------------------------------------------------------

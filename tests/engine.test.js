@@ -67,6 +67,7 @@ import {
   startYearRollAndHarvest,
   toggleCapitalRank,
   unlockSkillTier,
+  unlockYearOrders,
 } from '../src/engine/gameEngine.js';
 
 // ---------------------------------------------------------------------------
@@ -1078,6 +1079,56 @@ test('WEGO Lock-In Cycle: lockInYearOrders advances through surviving Houses, re
     assertEq(p.lockedInYear, false, `${p.id} lockedInYear reset`);
   }
   assertEq(getLockedInProgress(state).lockedCount, 0, '0 locked at start of new year');
+});
+
+test('WEGO Undo Lock-In & Year Intel Refresh: unlockYearOrders unlocks before resolution and live-vision Intel Cards refresh 1459 -> 1460', () => {
+  const state = createPlayingState(2, [hexKey(-2, 0), hexKey(2, 0)]);
+  const [p1, p2] = state.players;
+  const p1CapId = p1.capitalHexId;
+  const p1OutpostId = hexKey(-1, 0);
+  const distantScoutId = hexKey(0, 2);
+
+  // Give p1 an Outpost and a distant non-live scouted hex in Year 1459
+  p1.resources = { food: 10, wood: 10, stone: 10 };
+  p1.intelCards[p1OutpostId] = createIntelSnapshot(state.tiles[p1OutpostId], START_YEAR);
+  assertEq(buildOutpost(state, p1.id, p1OutpostId).ok, true, 'p1 builds outpost in 1459');
+  p1.intelCards[distantScoutId] = createIntelSnapshot(state.tiles[distantScoutId], START_YEAR);
+  assertEq(hasLiveVision(state, p1.id, distantScoutId), false, 'distant scouted hex has no live vision');
+
+  assertEq(p1.intelCards[p1CapId].observedYear, START_YEAR, 'capital intel starts at 1459');
+  assertEq(p1.intelCards[p1OutpostId].observedYear, START_YEAR, 'outpost intel starts at 1459');
+  assertEq(p1.intelCards[distantScoutId].observedYear, START_YEAR, 'distant intel starts at 1459');
+
+  // Cannot unlock when not locked in
+  assertEq(unlockYearOrders(state, p1.id).ok, false, 'unlockYearOrders rejected when not locked in');
+
+  // P1 locks in, then unlocks before P2 locks in
+  assertEq(lockInYearOrders(state, p1.id).ok, true, 'p1 locks in');
+  assertEq(p1.lockedInYear, true, 'p1 is locked in');
+  assertEq(getLockedInProgress(state).lockedCount, 1, '1 locked after p1 lock-in');
+
+  const unlockRes = unlockYearOrders(state, p1.id);
+  assertEq(unlockRes.ok, true, 'p1 unlocks year orders');
+  assertEq(p1.lockedInYear, false, 'p1 lockedInYear cleared');
+  assertEq(getLockedInProgress(state).lockedCount, 0, '0 locked after unlock');
+
+  // P1 can queue a new order after unlocking, then re-lock
+  state.tiles[p1CapId].unitOwnerId = p1.id;
+  state.tiles[p1CapId].units.infantry = 1;
+  assertEq(queueMarch(state, p1.id, p1CapId, p1OutpostId).ok, true, 'p1 queues march after unlocking');
+  assertEq(lockInYearOrders(state, p1.id).resolvedYear, false, 'p1 re-locks in');
+
+  // P2 locks in -> Year resolves 1459 -> 1460
+  const r2 = lockInYearOrders(state, p2.id);
+  assertEq(r2.ok, true, 'p2 locks in');
+  assertEq(r2.resolvedYear, true, 'year resolves on p2 lock-in');
+  assertEq(state.year, START_YEAR + 1, 'year advanced to 1460');
+  assertEq(state.tiles[p1OutpostId].unitOwnerId, p1.id, 'p1 post-unlock march resolved');
+
+  // Owned Capital & Outpost Intel Cards auto-refreshed to 1460; distant non-live hex remains at 1459
+  assertEq(p1.intelCards[p1CapId].observedYear, START_YEAR + 1, 'capital intel refreshed to 1460');
+  assertEq(p1.intelCards[p1OutpostId].observedYear, START_YEAR + 1, 'outpost intel refreshed to 1460');
+  assertEq(p1.intelCards[distantScoutId].observedYear, START_YEAR, 'distant non-live scouted hex stays at 1459');
 });
 
 // ---------------------------------------------------------------------------
