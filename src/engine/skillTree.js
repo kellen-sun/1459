@@ -1,5 +1,5 @@
 /**
- * 3-Branch Asymmetric Skill Tree (depths 1, 2, and 3)
+ * 3-Branch Balanced 3x3 Skill Tree (Scouting, Construction, Warfare — 3 tiers each)
  * + 3 Ancient Ruins that unlock an entire branch for free when claimed.
  */
 
@@ -16,8 +16,22 @@ export const SKILL_BRANCHES = {
         tier: 1,
         id: 'scout_1',
         name: 'Scout Bird',
-        desc: 'Send a flying bird anywhere on the map for pure long-range Intel Cards (cannot build unless connected).',
+        desc: 'Send a flying bird anywhere on the map for 1 fresh Intel Card (cannot build unless connected).',
         cost: { food: 2, wood: 0, stone: 2 },
+      },
+      {
+        tier: 2,
+        id: 'scout_2',
+        name: 'Wide Sweep',
+        desc: 'Scout Birds reveal a 3-hex triangle sharing a vertex (target + 2 mutually adjacent hexes).',
+        cost: { food: 3, wood: 0, stone: 3 },
+      },
+      {
+        tier: 3,
+        id: 'scout_3',
+        name: 'Live Spy',
+        desc: 'Designate 1 distant hex to stay Live Vision (auto-refreshes its Intel Card every Year).',
+        cost: { food: 4, wood: 0, stone: 4 },
       },
     ],
   },
@@ -42,6 +56,13 @@ export const SKILL_BRANCHES = {
         name: 'Cities',
         desc: 'Upgrade Outposts and your Capital into Cities (+2 yield on roll).',
         cost: { food: 0, wood: 3, stone: 3 },
+      },
+      {
+        tier: 3,
+        id: 'const_3',
+        name: 'Watchtowers',
+        desc: 'Your owned/walled border hexes automatically grant Live Vision of adjacent hexes.',
+        cost: { food: 4, wood: 4, stone: 0 },
       },
     ],
   },
