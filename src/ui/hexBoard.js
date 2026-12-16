@@ -7,9 +7,20 @@ import { getPlayerById, getTotalUnits, hasLiveVision } from '../engine/gameEngin
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HEX_SIZE = 44;
-const TILT_RAD = 0.72;
-const CAMERA_DIST = 920;
+const TILT_RAD = 0.66;
+const CAMERA_DIST = 1150;
 const EXTRUDE_DY = 10;
+const MIN_ZOOM = 0.85;
+const MAX_ZOOM = 3.0;
+
+const camera = {
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  baseBox: null,
+};
+
+let activeSvg = null;
 
 const RESOURCE_ICONS = {
   food: '🌾',
@@ -69,6 +80,280 @@ function projectPt(x, y, angled) {
   const depth = y * Math.sin(TILT_RAD);
   const scale = CAMERA_DIST / (CAMERA_DIST - depth);
   return { x: x * scale, y: yTilted * scale, scale };
+}
+
+function clampZoom(zoom) {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+}
+
+function clampCameraPan() {
+  if (!camera.baseBox) return;
+  const maxPanX = camera.baseBox.width * 0.45;
+  const maxPanY = camera.baseBox.height * 0.45;
+  camera.panX = Math.max(-maxPanX, Math.min(maxPanX, camera.panX));
+  camera.panY = Math.max(-maxPanY, Math.min(maxPanY, camera.panY));
+}
+
+function getCameraViewBox() {
+  if (!camera.baseBox) return null;
+  const { minX, minY, width, height } = camera.baseBox;
+  const vw = width / camera.zoom;
+  const vh = height / camera.zoom;
+  clampCameraPan();
+  const vx = minX + (width - vw) / 2 + camera.panX;
+  const vy = minY + (height - vh) / 2 + camera.panY;
+  return { vx, vy, vw, vh };
+}
+
+function applyCameraToSvg(svg = activeSvg) {
+  if (!svg || !camera.baseBox) return;
+  const box = getCameraViewBox();
+  if (!box) return;
+  svg.setAttribute(
+    'viewBox',
+    `${box.vx.toFixed(2)} ${box.vy.toFixed(2)} ${box.vw.toFixed(2)} ${box.vh.toFixed(2)}`
+  );
+}
+
+function clientToSvgPoint(svg, clientX, clientY) {
+  if (typeof svg.getScreenCTM === 'function') {
+    const ctm = svg.getScreenCTM();
+    if (ctm) {
+      if (typeof DOMPoint === 'function') {
+        const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+        return { x: pt.x, y: pt.y };
+      }
+      if (typeof svg.createSVGPoint === 'function') {
+        const pt = svg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        const transformed = pt.matrixTransform(ctm.inverse());
+        return { x: transformed.x, y: transformed.y };
+      }
+    }
+  }
+  const rect = svg.getBoundingClientRect();
+  const box = getCameraViewBox();
+  if (!rect.width || !rect.height || !box) return null;
+  const scale = Math.min(rect.width / box.vw, rect.height / box.vh);
+  if (!scale) return null;
+  const renderW = box.vw * scale;
+  const renderH = box.vh * scale;
+  const offsetX = rect.left + (rect.width - renderW) / 2;
+  const offsetY = rect.top + (rect.height - renderH) / 2;
+  return {
+    x: box.vx + (clientX - offsetX) / scale,
+    y: box.vy + (clientY - offsetY) / scale,
+  };
+}
+
+function attachCameraInteractions(svg) {
+  let isDragging = false;
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let startPanX = 0;
+  let startPanY = 0;
+  let moved = false;
+  let suppressNextClick = false;
+
+  svg.addEventListener(
+    'wheel',
+    (e) => {
+      if (!camera.baseBox) return;
+      e.preventDefault();
+      const prevZoom = camera.zoom;
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const nextZoom = clampZoom(prevZoom * factor);
+      if (Math.abs(nextZoom - prevZoom) < 1e-6) return;
+
+      const prevBox = getCameraViewBox();
+      const pt = clientToSvgPoint(svg, e.clientX, e.clientY);
+
+      camera.zoom = nextZoom;
+
+      if (prevBox && pt) {
+        const fx = (pt.x - prevBox.vx) / prevBox.vw;
+        const fy = (pt.y - prevBox.vy) / prevBox.vh;
+        const { minX, minY, width, height } = camera.baseBox;
+        const nextW = width / nextZoom;
+        const nextH = height / nextZoom;
+        const nextVx = pt.x - fx * nextW;
+        const nextVy = pt.y - fy * nextH;
+        camera.panX = nextVx - (minX + (width - nextW) / 2);
+        camera.panY = nextVy - (minY + (height - nextH) / 2);
+      }
+
+      applyCameraToSvg(svg);
+    },
+    { passive: false }
+  );
+
+  svg.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    isDragging = true;
+    pointerId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    startPanX = camera.panX;
+    startPanY = camera.panY;
+    moved = false;
+  });
+
+  svg.addEventListener('pointermove', (e) => {
+    if (!isDragging || e.pointerId !== pointerId || !camera.baseBox) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+
+    if (!moved) {
+      if (Math.hypot(dx, dy) <= 6) return;
+      moved = true;
+      svg.style.cursor = 'grabbing';
+      svg.classList.add('is-panning');
+      if (typeof svg.setPointerCapture === 'function') {
+        try {
+          svg.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if pointer capture is unavailable
+        }
+      }
+    }
+
+    const rect = svg.getBoundingClientRect();
+    const box = getCameraViewBox();
+    if (!rect.width || !rect.height || !box) return;
+    const scale = Math.min(rect.width / box.vw, rect.height / box.vh);
+    if (!scale) return;
+
+    camera.panX = startPanX - dx / scale;
+    camera.panY = startPanY - dy / scale;
+    applyCameraToSvg(svg);
+  });
+
+  const endDrag = (e) => {
+    if (!isDragging || e.pointerId !== pointerId) return;
+    isDragging = false;
+    pointerId = null;
+    svg.style.cursor = '';
+    svg.classList.remove('is-panning');
+    if (typeof svg.hasPointerCapture === 'function' && svg.hasPointerCapture(e.pointerId)) {
+      try {
+        svg.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture was already released
+      }
+    }
+    if (moved) {
+      suppressNextClick = true;
+      setTimeout(() => {
+        suppressNextClick = false;
+      }, 0);
+    }
+  };
+
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+
+  svg.addEventListener(
+    'click',
+    (e) => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    },
+    { capture: true }
+  );
+}
+
+/**
+ * Zooms the board camera around its current view center by `factor`.
+ */
+export function zoomBoardBy(factor) {
+  if (!camera.baseBox || !Number.isFinite(factor) || factor <= 0) return;
+  camera.zoom = clampZoom(camera.zoom * factor);
+  applyCameraToSvg();
+}
+
+/**
+ * Resets the board camera back to full-map fit (zoom 1, zero pan).
+ */
+export function resetBoardCamera() {
+  camera.zoom = 1;
+  camera.panX = 0;
+  camera.panY = 0;
+  applyCameraToSvg();
+}
+
+function computeBoardPositions(tiles, isAngled) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  const positioned = tiles.map((tile) => {
+    const raw = axialToPixel(tile.q, tile.r, HEX_SIZE);
+    const center = projectPt(raw.x, raw.y, isAngled);
+    const verts = isoHexVertices(raw.x, raw.y, HEX_SIZE, isAngled);
+    const extrudeBottom = isAngled ? EXTRUDE_DY * center.scale : 0;
+
+    for (const v of verts) {
+      if (v.x < minX) minX = v.x;
+      if (v.x > maxX) maxX = v.x;
+      if (v.y < minY) minY = v.y;
+      if (v.y + extrudeBottom > maxY) maxY = v.y + extrudeBottom;
+    }
+
+    return {
+      tile,
+      rawX: raw.x,
+      rawY: raw.y,
+      cx: center.x,
+      cy: center.y,
+      scale: center.scale,
+    };
+  });
+
+  const pad = 14;
+  return {
+    positioned,
+    baseBox: {
+      minX: minX - pad,
+      minY: minY - pad,
+      width: maxX - minX + pad * 2,
+      height: maxY - minY + pad * 2,
+    },
+  };
+}
+
+/**
+ * Centers the board camera on `hexId`, optionally enforcing at least `minZoom`.
+ * When `minZoom` is 0 (or falsy), only pans if the camera is already zoomed in.
+ */
+export function focusBoardOnHex(hexId, state, angledView = true, minZoom = 1.6) {
+  if (!hexId || !state?.tiles?.[hexId]) return;
+  if (minZoom > 0) {
+    camera.zoom = clampZoom(Math.max(camera.zoom, minZoom));
+  } else if (camera.zoom <= 1.05) {
+    return;
+  }
+
+  const isAngled = angledView !== false;
+  if (!camera.baseBox) {
+    camera.baseBox = computeBoardPositions(Object.values(state.tiles), isAngled).baseBox;
+  }
+
+  const tile = state.tiles[hexId];
+  const raw = axialToPixel(tile.q, tile.r, HEX_SIZE);
+  const center = projectPt(raw.x, raw.y, isAngled);
+  const baseCenterX = camera.baseBox.minX + camera.baseBox.width / 2;
+  const baseCenterY = camera.baseBox.minY + camera.baseBox.height / 2;
+
+  camera.panX = center.x - baseCenterX;
+  camera.panY = center.y - baseCenterY;
+  clampCameraPan();
+  applyCameraToSvg();
 }
 
 function isoHexVertices(rawX, rawY, size, angled) {
@@ -1221,39 +1506,9 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
   const tiles = Object.values(state.tiles);
 
   // Compute tight, centered viewBox from all projected hex vertices (including scaled extrusion)
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-
-  const positioned = tiles.map((tile) => {
-    const raw = axialToPixel(tile.q, tile.r, HEX_SIZE);
-    const center = projectPt(raw.x, raw.y, isAngled);
-    const verts = isoHexVertices(raw.x, raw.y, HEX_SIZE, isAngled);
-    const extrudeBottom = isAngled ? EXTRUDE_DY * center.scale : 0;
-
-    for (const v of verts) {
-      if (v.x < minX) minX = v.x;
-      if (v.x > maxX) maxX = v.x;
-      if (v.y < minY) minY = v.y;
-      if (v.y + extrudeBottom > maxY) maxY = v.y + extrudeBottom;
-    }
-
-    return {
-      tile,
-      rawX: raw.x,
-      rawY: raw.y,
-      cx: center.x,
-      cy: center.y,
-      scale: center.scale,
-    };
-  });
-
-  const pad = 14;
-  const vbX = (minX - pad).toFixed(2);
-  const vbY = (minY - pad).toFixed(2);
-  const vbW = (maxX - minX + pad * 2).toFixed(2);
-  const vbH = (maxY - minY + pad * 2).toFixed(2);
+  const { positioned, baseBox } = computeBoardPositions(tiles, isAngled);
+  camera.baseBox = baseBox;
+  const viewBox = getCameraViewBox();
 
   const svgClasses = ['hex-svg'];
   if (scoutMode) svgClasses.push('scout-mode');
@@ -1261,10 +1516,13 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
 
   const svg = svgEl('svg', {
     class: svgClasses.join(' '),
-    viewBox: `${vbX} ${vbY} ${vbW} ${vbH}`,
+    viewBox: `${viewBox.vx.toFixed(2)} ${viewBox.vy.toFixed(2)} ${viewBox.vw.toFixed(2)} ${viewBox.vh.toFixed(2)}`,
     role: 'img',
     'aria-label': '61-Hex Cartographer Board',
   });
+
+  activeSvg = svg;
+  attachCameraInteractions(svg);
 
   svg.appendChild(buildDefs());
 

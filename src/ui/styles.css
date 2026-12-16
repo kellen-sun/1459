@@ -250,7 +250,13 @@ html, body {
   max-height: 100%;
   max-width: 960px;
   user-select: none;
+  touch-action: none;
   transition: filter 0.22s ease;
+}
+
+.hex-svg.is-panning,
+.hex-svg.is-panning .hex-cell {
+  cursor: grabbing !important;
 }
 
 .hex-svg.angled-view {
@@ -319,6 +325,58 @@ html, body {
   stroke-width: 7.2;
   opacity: 1;
   filter: drop-shadow(0 0 7px rgba(255, 214, 92, 1));
+}
+
+.board-zoom-controls {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 4px;
+  border-radius: 6px;
+  background: rgba(248, 242, 228, 0.92);
+  border: 1px solid var(--parchment-edge);
+  box-shadow: var(--shadow-soft);
+}
+
+.board-zoom-controls.hidden {
+  display: none;
+}
+
+.board-zoom-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1px solid var(--parchment-edge);
+  background: var(--parchment-light);
+  color: var(--ink-dark);
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.board-zoom-btn:hover:not(:disabled) {
+  background: #fffcf4;
+  border-color: var(--gold-accent);
+  transform: translateY(-1px);
+}
+
+.board-zoom-btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.board-zoom-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .board-legend {
