@@ -137,3 +137,49 @@ export function getReachableHexIds(startHexId, maxSteps, tilesById, canPassFn = 
 
   return reachable;
 }
+
+/**
+ * Finds a 3-hex triangle sharing a single vertex around targetHexId.
+ * Consecutive axial directions AXIAL_DIRS[i] and AXIAL_DIRS[(i + 1) % 6]
+ * are always neighbors of targetHexId AND mutually adjacent to each other.
+ * If preferFn(id) is provided, chooses the valid 3-hex triangle maximizing
+ * the count of preferred hexes (e.g., unrevealed or stale hexes).
+ */
+export function getVertexTriangleHexIds(targetHexId, tilesById, preferFn = null) {
+  const target = tilesById?.[targetHexId];
+  if (!target) return [];
+
+  const candidates = [];
+  for (let i = 0; i < 6; i++) {
+    const d1 = AXIAL_DIRS[i];
+    const d2 = AXIAL_DIRS[(i + 1) % 6];
+    const n1 = hexKey(target.q + d1.q, target.r + d1.r);
+    const n2 = hexKey(target.q + d2.q, target.r + d2.r);
+    if (tilesById[n1] && tilesById[n2]) {
+      candidates.push([targetHexId, n1, n2]);
+    }
+  }
+
+  if (candidates.length > 0) {
+    if (typeof preferFn === 'function') {
+      let best = candidates[0];
+      let bestScore = -1;
+      for (const tri of candidates) {
+        let score = 0;
+        for (const id of tri) {
+          if (preferFn(id)) score += 1;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          best = tri;
+        }
+      }
+      return best;
+    }
+    return candidates[0];
+  }
+
+  // Fallback for degenerate/tiny custom maps
+  const neighbors = getNeighborIds(target.q, target.r, tilesById);
+  return [targetHexId, ...neighbors.slice(0, 2)];
+}

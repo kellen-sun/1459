@@ -3,6 +3,7 @@ import {
   AXIAL_DIRS,
   getDirectionIndex,
   getNeighborIds,
+  getVertexTriangleHexIds,
   hexDistance,
   oppositeDirection,
 } from './hex.js';
@@ -121,6 +122,7 @@ export function createInitialState(playerCount = 4) {
     ...preset,
     eliminated: false,
     capitalHexId: null,
+    liveSpyHexId: null,
     tithePending: true,
     resources: { food: 4, wood: 3, stone: 3 },
     skills: {
@@ -170,6 +172,90 @@ export function addLog(state, text) {
 
 export function getOwnedTiles(state, playerId) {
   return Object.values(state.tiles).filter((t) => t.ownerId === playerId);
+}
+
+/**
+ * Returns true if playerId currently has Live Vision on hexId via:
+ * 1. Owning the hex or stationing units on it,
+ * 2. Live Spy (Scouting T3) designated on hexId, or
+ * 3. Watchtowers (Construction T3) on any adjacent hex owned by playerId.
+ */
+export function hasLiveVision(state, playerId, hexId) {
+  if (!state || !playerId || !hexId) return false;
+  const player = getPlayerById(state, playerId);
+  const tile = state.tiles?.[hexId];
+  if (!player || !tile) return false;
+
+  if (tile.ownerId === playerId || tile.unitOwnerId === playerId) {
+    return true;
+  }
+
+  if (hasSkill(player, 'scouting', 3) && player.liveSpyHexId === hexId) {
+    return true;
+  }
+
+  if (hasSkill(player, 'construction', 3)) {
+    const neighbors = getNeighborIds(tile.q, tile.r, state.tiles);
+    if (neighbors.some((nid) => state.tiles[nid]?.ownerId === playerId)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Refreshes static Intel Card snapshots for all passive live-vision sources
+ * (Scouting T3 Live Spy and Construction T3 Watchtower border hexes).
+ */
+export function refreshPassiveVisionIntel(state) {
+  if (!state || !state.tiles) return;
+  for (const player of state.players) {
+    if (player.eliminated) continue;
+
+    if (hasSkill(player, 'scouting', 3) && player.liveSpyHexId) {
+      const spyTile = state.tiles[player.liveSpyHexId];
+      if (spyTile) {
+        player.intelCards[spyTile.id] = createIntelSnapshot(spyTile, state.year);
+      }
+    }
+
+    if (hasSkill(player, 'construction', 3)) {
+      const owned = getOwnedTiles(state, player.id);
+      for (const ownedTile of owned) {
+        const neighbors = getNeighborIds(ownedTile.q, ownedTile.r, state.tiles);
+        for (const nid of neighbors) {
+          const neighborTile = state.tiles[nid];
+          if (neighborTile) {
+            player.intelCards[nid] = createIntelSnapshot(neighborTile, state.year);
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Designate 1 distant hex as playerId's Live Spy (requires Scouting Tier 3).
+ * Immediately refreshes its Intel Card and keeps it live each Year without leaking its coordinate.
+ */
+export function setLiveSpy(state, playerId, hexId) {
+  if (state.phase !== 'playing') {
+    return { ok: false, error: 'Game is not in active play.' };
+  }
+  const player = getPlayerById(state, playerId);
+  const tile = state.tiles?.[hexId];
+  if (!player || player.eliminated || !tile) {
+    return { ok: false, error: 'Invalid player or target hex.' };
+  }
+  if (!hasSkill(player, 'scouting', 3)) {
+    return { ok: false, error: 'Unlock Live Spy (Scouting Tier 3) first.' };
+  }
+
+  player.liveSpyHexId = hexId;
+  player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
+  addLog(state, `${player.name} positioned a Live Spy across the frontier.`);
+  return { ok: true, hexId, label: tile.label };
 }
 
 /**
@@ -457,6 +543,8 @@ export function startYearRollAndHarvest(state) {
     }
   }
 
+  refreshPassiveVisionIntel(state);
+
   addLog(
     state,
     `Year ${state.year} Roll: [${roll.d1}] + [${roll.d2}] = ${roll.sum}. All realms harvest matching tiles & may claim their Capital Tithe.`
@@ -522,15 +610,34 @@ export function sendScoutBird(state, playerId, hexId) {
   const tile = state.tiles[hexId];
 
   player.resources.food -= check.cost;
-  player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
-  const revealedLabels = [tile.label];
+  const isWideSweep = check.mode === 'bird' && hasSkill(player, 'scouting', 2);
+  const targetIds = isWideSweep
+    ? getVertexTriangleHexIds(
+        hexId,
+        state.tiles,
+        (id) => !player.intelCards[id] || player.intelCards[id].observedYear < state.year
+      )
+    : [hexId];
 
-  const scoutLabel = check.mode === 'foot' ? 'an On-Foot Scout' : 'a Scout Bird';
+  const revealedLabels = [];
+  for (const tid of targetIds) {
+    const t = state.tiles[tid];
+    if (!t) continue;
+    player.intelCards[tid] = createIntelSnapshot(t, state.year);
+    revealedLabels.push(t.label);
+  }
+
+  const scoutLabel =
+    check.mode === 'foot'
+      ? 'an On-Foot Scout'
+      : isWideSweep
+      ? 'a Wide Sweep Scout Bird'
+      : 'a Scout Bird';
   addLog(
     state,
-    `${player.name} dispatched ${scoutLabel} (${check.cost} Food) and charted ${tile.label}.`
+    `${player.name} dispatched ${scoutLabel} (${check.cost} Food) and charted ${revealedLabels.join(', ')}.`
   );
-  return { ok: true, mode: check.mode, cost: check.cost, revealedLabels };
+  return { ok: true, mode: check.mode, cost: check.cost, revealedLabels, revealedIds: targetIds };
 }
 
 export const scoutHex = sendScoutBird;
@@ -549,6 +656,9 @@ export function unlockSkillTier(state, playerId, branchId) {
 
   deductCost(player.resources, nextNode.cost);
   player.skills[branchId] = nextNode.tier;
+  if (branchId === 'construction' && nextNode.tier >= 3) {
+    refreshPassiveVisionIntel(state);
+  }
   addLog(
     state,
     `${player.name} researched ${nextNode.name} (${SKILL_BRANCHES[branchId].name} Tier ${nextNode.tier}).`
@@ -567,6 +677,9 @@ function claimRelicIfPresent(state, player, tile) {
     if (branch) {
       player.skills[branchId] = branch.tiers.length; // Full branch unlocked for free!
       player.relicsClaimed.push(tile.relic.name);
+      if (branchId === 'construction') {
+        refreshPassiveVisionIntel(state);
+      }
       addLog(
         state,
         `✦ ${player.name} claimed the ${tile.relic.name} at ${tile.label}, mastering the entire ${branch.name} tree!`
@@ -608,6 +721,9 @@ export function buildOutpost(state, playerId, hexId) {
   tile.building = 'outpost';
   claimRelicIfPresent(state, player, tile);
   player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
+  if (hasSkill(player, 'construction', 3)) {
+    refreshPassiveVisionIntel(state);
+  }
   addLog(state, `${player.name} established an Outpost at ${tile.label}.`);
   return { ok: true };
 }
@@ -976,6 +1092,9 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
     claimRelicIfPresent(state, player, to);
     player.intelCards[toHexId] = createIntelSnapshot(to, state.year);
     player.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
+    if (hasSkill(player, 'construction', 3)) {
+      refreshPassiveVisionIntel(state);
+    }
     addLog(
       state,
       `${player.name} marched ${dist === 2 ? 'Cavalry ' : ''}into neutral ${to.label} and stationed troops there.`
@@ -1062,6 +1181,9 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
     claimRelicIfPresent(state, player, to);
     player.intelCards[toHexId] = createIntelSnapshot(to, state.year);
     player.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
+    if (hasSkill(player, 'construction', 3)) {
+      refreshPassiveVisionIntel(state);
+    }
     if (defender) {
       defender.intelCards[toHexId] = createIntelSnapshot(to, state.year);
     }
@@ -1106,6 +1228,7 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
 function eliminatePlayer(state, loser, conqueror) {
   loser.eliminated = true;
   loser.capitalHexId = null;
+  loser.liveSpyHexId = null;
 
   // Remaining non-captured tiles and units of the eliminated player become neutral
   for (const tile of Object.values(state.tiles)) {
