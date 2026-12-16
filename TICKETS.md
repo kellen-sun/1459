@@ -155,9 +155,9 @@
 
 ---
 
-## Wave 5 — Finalized 3×3 Skill Tree Expansion (After Wave 4 Playtest)
+## Wave 5 — Finalized 3×3 Skill Tree Expansion (`DONE` — merged into `main`)
 
-### T-021 — Balanced 3×3 Skill Tree: Wide Sweep (Vertex Triangle), Live Spy & Watchtowers
+### T-021 — Balanced 3×3 Skill Tree: Wide Sweep (Vertex Triangle), Live Spy & Watchtowers (`DONE` — 4 commits, merged `02fc625`)
 * **Owner Files:** `src/engine/skillTree.js`, `src/engine/gameEngine.js`, `src/ui/hexBoard.js`, `src/main.js`
 * **Scope (small functional commits on `feat/t021-3x3-skill-tree`):**
   1. **Scouting T2 — Wide Sweep:** Bird flights reveal a **3-hex triangle sharing a single vertex** (target hex + 2 mutually adjacent neighbors).
@@ -176,8 +176,8 @@
   3. **Year Stamp Only for Past/Non-Live Intel:** Never render a year pill on live/occupied hexes; only show the year stamp as a clear reminder on non-live / past-year static intel (`observedYear < state.year` or dimmed non-live indicator).
   4. **Fix Icon Overlap & Legend Clipping:** Separate the Ruin emblem cleanly from the `2d6` roll token (e.g., `G6` Mars Ruin overlapping `9`), and add clean layout spacing so `#board-legend` never overlaps bottom-row hexes (`I2`–`I5`).
 
-### T-006 — Engine Logic & Edge-Case Verification
-* **Owner File:** `tests/verify_engine.html`
+### T-006 — Engine Logic & Edge-Case Verification (`DONE` — 2 commits, merged into `main`, 15/15 passing via `jsc -m tests/engine.test.js`)
+* **Owner File:** `tests/engine.test.js`
 * **Scope:** Automated assertions for 61 hexes, 4 Relics, Ranked Simultaneous Draft, Capital Tithe, Outpost→City yields, 6-side directional walls, Archer over-wall bombardment, Cavalry 2-hex movement, truthful trades, and Last One Standing.
 
 ### T-007 — Live Browser Playtest & Visual Polish
