@@ -287,6 +287,17 @@
 
 ---
 
+## Wave 12 — Interactive Camera (Vector Pan & Zoom)
+
+### T-036 — Vector SVG Pan & Zoom + 2.5D Perspective Refinement
+* **Owner Files:** `src/ui/hexBoard.js`, `src/ui/styles.css`, `src/main.js`
+* **Scope (small functional commits on `feat/t036-pan-zoom`):**
+  1. **Vector `viewBox` Camera (`hexBoard.js`):** Support `{ zoom, panX, panY }` camera state (zoom `0.85×`–`3.0×`), scroll-wheel zoom toward cursor, click-and-drag panning (with 6px drag threshold so hex clicks never misfire), and `focusHex(hexId)` helper.
+  2. **2.5D Tuning (`hexBoard.js`):** Slightly refine perspective focal length (`CAMERA_DIST = 1150`, `TILT_RAD = 0.66`) so top rows stay crisp & readable while keeping genuine depth foreshortening, plus a subtle warm tabletop drop-frame.
+  3. **Camera Controls (`main.js` + `styles.css`):** Add compact floating `+`, `−`, `⌖` (Reset / Center on Capital) zoom controls on the board stage, and auto-pan gently when clicking an Intel Card while zoomed in.
+
+---
+
 ## Completed & Future Backlog
 
 * **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
