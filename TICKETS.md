@@ -86,26 +86,65 @@
 
 ---
 
-## Wave 3 — Verification & Playtest Polish (2 Concurrent Sub-Agents, depends on Wave 2)
+## Wave 3 — Gameplay & Visual Overhaul (Based on Playtest #1 Feedback)
 
-### T-006 — Engine Logic & Edge-Case Verification
-* **Owner File:** `tests/verify_engine.html` (or browser/script verification runner)
-* **Scope:**
-  * Automated checks verifying: 61 hexes generated, 4 distinct Relics placed, Turn 0 2-hex Capital spacing & fallback, `2d6` harvest + Grand Charter ±1 math, Relic full-branch unlock, truthful trade atomic transfer, and Capital capture elimination.
-* **Acceptance Criteria:**
-  * All engine assertions pass with 0 failures.
+> **Execution Strategy:** `T-009` updates the core engine data model first (single worktree, merges to `main`), then `T-010`, `T-011`, and `T-012` run **concurrently** on isolated git worktrees touching strictly separate UI files, followed by `T-013` wiring everything in `src/main.js`.
 
-### T-007 — Live Browser Playtest & Visual Polish
-* **Owner File:** Minor fixes in `src/ui/styles.css` / UI components as needed
+### T-009 — Engine v2: Capital Tithe, Outposts, 3 Unit Types & 6-Side Walls
+* **Owner Files:** `src/engine/hex.js`, `src/engine/skillTree.js`, `src/engine/mapGen.js`, `src/engine/gameEngine.js`
 * **Scope:**
-  * Serve app locally via `python3 -m http.server`, test Turn 0 Draft, Year 1426 roll, Scout Bird, Trade Offer/Accept, Skill Tree, March/Combat, and Privacy Hand-Off in a live browser.
-  * Verify zero console errors, crisp parchment readability, and zero fog-of-war leaks.
+  * **Capital Baseline Tithe:** Each player gets `tithePending: true` each Year and calls `claimCapitalTithe(state, playerId, resource)` to pick +1 Food, Wood, or Stone.
+  * **3:1 Royal Merchant:** Add `merchantExchange(state, playerId, giveResource, getResource)` (3 → 1).
+  * **Outpost → City Progression:** Add `buildOutpost(state, playerId, hexId)` (1 Food + 1 Wood on an adjacent neutral hex the player has Intel on; produces +1 on roll). Update `buildCity` to upgrade an owned Outpost → City (+2 on roll).
+  * **Directional 6-Side Walls:** Replace `hasWall` with `walls: [false, false, false, false, false, false]` indexed by `AXIAL_DIRS` (0..5). Add `buildEdgeWall(state, playerId, hexId, edgeIndex)` costing **1 Stone**. Include `walls` snapshot inside `IntelCard`.
+  * **3 Unit Types (`units: { infantry, archers, cavalry }`):**
+    * Update Warfare Skill Tree: Tier 1 unlocks **Archers** (1 Food + 1 Wood), Tier 2 unlocks **Cavalry** (2 Food + 1 Wood), Tier 3 = **Siegecraft**.
+    * Infantry (2 Food, move 1), Archers (move 1 + `bombardHex(state, playerId, fromHexId, toHexId)` shoots over walls from 1 hex away!), Cavalry (move up to **2 hexes/year**).
+    * Combat checks the exact **crossed hex edge** for directional wall defense (+2 Def; Cavalry takes a wall penalty; Archers bombard over walls ignoring wall defense).
+
+### T-010 — Board v2: Angled 2.5D Tabletop View, Decluttered Hexes & 6-Side Walls (Parallel after T-009)
+* **Owner Files:** `src/ui/hexBoard.js`, `src/ui/styles.css`
+* **Scope:**
+  * Add **angled 2.5D tabletop perspective** (`rotateX` tilt + extruded hex bottom bevels & grounded drop shadows) + clean `viewOptions.angledView` toggle.
+  * **Declutter tiles:** Remove `"Rich"` / `"Std"` text strings completely; convey richness cleanly via visual tint + double icon vs single icon + crisp `2d6` badge.
+  * Render **6-side directional wall bars** on owned hexes (live) and Intel Card hexes (snapshot!), plus clickable edge targets when in "Build Wall Edge" mode.
+  * Display compact unit icons (`🛡` Infantry, `🏹` Archers, `🐎` Cavalry) cleanly and highlight Archer bombardment targets & Cavalry 2-hex range.
+
+### T-011 — Bottom Hand v2: Clean Intel Cards with Units & Wall Indicators (Parallel after T-009)
+* **Owner File:** `src/ui/bottomHand.js`
+* **Scope:**
+  * Remove `"Rich"` / `"Std"` text clutter from Hexagon Intel Cards; use clean icons (e.g., `🌾🌾` for rich, `🌾` for normal, `—` for barren).
+  * Show snapshot unit breakdown (`🛡/🏹/🐎`) and directional wall count (`🧱×2`) cleanly on cards.
+
+### T-012 — Skill Tree Modal v2: Updated Warfare & Economy Copy (Parallel after T-009)
+* **Owner File:** `src/ui/skillTreeModal.js`
+* **Scope:**
+  * Ensure Skill Tree modal cleanly reflects Archers (Tier 1 Warfare), Cavalry (Tier 2 Warfare), Outpost→City upgrades, and 1-Stone directional walls.
+
+### T-013 — App Controller v2: Capital Tithe Picker, Outposts, Bombardment & 2D/3D Toggle (After T-010..T-012)
+* **Owner File:** `src/main.js`
+* **Scope:**
+  * Add **Capital Tithe Picker** buttons each Year (`Choose +1: [🌾 Food] [🪵 Wood] [🪨 Stone]`).
+  * Add **3:1 Royal Merchant** quick-trade controls.
+  * Add **2.5D Tilt / 2D Flat** toggle button in the top bar.
+  * Wire **Build Outpost**, **Upgrade to City**, **Build Wall Edge** (6-side edge selector), **Recruit Infantry / Archers / Cavalry**, **March** (1 hex for Infantry/Archers, 2 hexes for Cavalry), and **Archer Bombard (1 hex over walls)** in the Inspector Panel.
 
 ---
 
-## Future Backlog (Post-v1 Playtest)
+## Wave 4 — Verification & Polish (After Wave 3)
 
-* **T-008 — Turn 0 Hidden-Draft Spacing Refinement (`DONE`):** Replaced sequential Capital placement (`draft_capital`) with Ranked Simultaneous Blind Pick (`draft_rank`). Players scout 5 hexes, secretly rank their top 3 (`1st`/`2nd`/`3rd`) with gold/silver/bronze badges, and lock in; once all Houses confirm, Capitals resolve simultaneously enforcing ≥2 hex spacing (with distinct-hex fallback), delivering private per-player result notices and a single neutral Chronicle entry.
-* **T-009 — Online Multiplayer Backend:** Host `src/engine/` on a lightweight server (e.g., PartyKit / Cloudflare Workers) with real-time rooms and server-enforced fog of war.
-* **T-010 — Competitive Elo Rating & Achievements:** Persistent match history, Elo calculation, and milestone achievements.
-* **T-011 — Optional AI Bots:** Add bots only after the multiplayer gameplay loop is tuned and fun.
+### T-006 — Engine Logic & Edge-Case Verification
+* **Owner File:** `tests/verify_engine.html`
+* **Scope:** Automated assertions for 61 hexes, 4 Relics, Ranked Simultaneous Draft, Capital Tithe, Outpost→City yields, 6-side directional walls, Archer over-wall bombardment, Cavalry 2-hex movement, truthful trades, and Last One Standing.
+
+### T-007 — Live Browser Playtest & Visual Polish
+* **Owner File:** Minor fixes in `src/ui/styles.css` / UI components as needed.
+
+---
+
+## Completed & Future Backlog
+
+* **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
+* **T-014 — Online Multiplayer Backend:** Host `src/engine/` on a lightweight server (PartyKit / Cloudflare Workers) with real-time rooms and server-enforced fog of war.
+* **T-015 — Competitive Elo Rating & Achievements:** Persistent match history, Elo calculation, and milestone achievements.
+* **T-016 — Optional AI Bots:** Add bots only after the multiplayer gameplay loop is tuned and fun.

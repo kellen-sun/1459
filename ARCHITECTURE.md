@@ -37,12 +37,15 @@ game/
 
 ---
 
-## 3. Fog-of-War & Intel Architecture
+## 3. Fog-of-War, Directional Walls & Unit Data Model
 
-* **True Board State (`state.tiles`):** Stores the authoritative terrain, resource, dice number, relic, owner, city/wall, and army for all 61 hexes.
-* **Per-Player Intel Knowledge (`player.intelCards`):** A map of `hexId -> IntelCard`. Each card is a **static snapshot** taken in a specific `year` (`observedYear`).
-* **UI Rendering Rule:** The UI for the human player **never** renders `state.tiles` directly for unowned/unseen hexes — it renders only:
-  1. **Live Vision:** Hexes currently owned by the player or occupied by their armies (always up-to-date).
-  2. **Static Intel:** Hexes for which the player holds an `IntelCard` (displays the snapshot contents + a subtle year badge like `1426`, slightly aged/sepia if stale).
+* **True Board State (`state.tiles`):** Stores the authoritative terrain, resource, dice number, relic, owner, settlement tier (`null | 'outpost' | 'city' | 'capital'`), directional walls (`walls: [bool x 6]` indexed by the 6 axial directions `AXIAL_DIRS`), and unit roster (`units: { infantry, archers, cavalry }` + per-unit-type movement/action flags) for all 61 hexes.
+* **Per-Player Intel Knowledge (`player.intelCards`):** A map of `hexId -> IntelCard`. Each card is a **static snapshot** taken in a specific `year` (`observedYear`), including a copy of `walls: [bool x 6]` and `units` as of that year.
+* **Board Rendering (`src/ui/hexBoard.js`):**
+  * Supports an angled **2.5D tabletop tilt** (CSS 3D perspective + extruded hex depth) with a toggleable flat 2D view.
+  * Renders clean, uncluttered hexes (no `"Rich"` / `"Std"` text strings — uses clean icons and visual tinting) and renders individual **6-side wall segments** along the exact hex edges.
+* **UI Rendering Rule:** The UI for the active player **never** renders `state.tiles` directly for unowned/unseen hexes — it renders only:
+  1. **Live Vision:** Hexes currently owned by the player (always up-to-date).
+  2. **Static Intel:** Hexes for which the player holds an `IntelCard` (displays the snapshot contents + Year badge, slightly aged/sepia if stale).
   3. **Shrouded Fog:** All other hexes show only their coordinate label (e.g., `E4`) on textured parchment fog.
 * **Multiplayer Readiness:** Because `src/engine/` has zero DOM dependencies and explicit per-player intel snapshots, migrating to online multiplayer later only requires running `src/engine/` on a server and sending each client their own `intelCards` + live-vision slice.
