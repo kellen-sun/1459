@@ -7,7 +7,9 @@
     "start": "node server/server.js",
     "test:engine": "node tests/engine.test.js",
     "test:protocol": "node tests/protocol.test.js",
-    "test:mp": "node tests/multiplayer.test.js"
+    "test:mp": "node tests/multiplayer.test.js",
+    "prepare:cf": "node scripts/prepare-assets.mjs",
+    "deploy:cf": "node scripts/prepare-assets.mjs && npx wrangler deploy"
   },
   "dependencies": {
     "ws": "^8.18.0"
