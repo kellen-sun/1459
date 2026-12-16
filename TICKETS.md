@@ -86,11 +86,9 @@
 
 ---
 
-## Wave 3 — Gameplay & Visual Overhaul (Based on Playtest #1 Feedback)
+## Wave 3 — Gameplay & Visual Overhaul (`DONE` — all 5 merged into `main`)
 
-> **Execution Strategy:** `T-009` updates the core engine data model first (single worktree, merges to `main`), then `T-010`, `T-011`, and `T-012` run **concurrently** on isolated git worktrees touching strictly separate UI files, followed by `T-013` wiring everything in `src/main.js`.
-
-### T-009 — Engine v2: Capital Tithe, Outposts, 3 Unit Types & 6-Side Walls
+### T-009 — Engine v2: Capital Tithe, Outposts, 3 Unit Types & 6-Side Walls (`DONE` — `30b2702`, merged `6effa2c`)
 * **Owner Files:** `src/engine/hex.js`, `src/engine/skillTree.js`, `src/engine/mapGen.js`, `src/engine/gameEngine.js`
 * **Scope:**
   * **Capital Baseline Tithe:** Each player gets `tithePending: true` each Year and calls `claimCapitalTithe(state, playerId, resource)` to pick +1 Food, Wood, or Stone.
@@ -102,7 +100,7 @@
     * Infantry (2 Food, move 1), Archers (move 1 + `bombardHex(state, playerId, fromHexId, toHexId)` shoots over walls from 1 hex away!), Cavalry (move up to **2 hexes/year**).
     * Combat checks the exact **crossed hex edge** for directional wall defense (+2 Def; Cavalry takes a wall penalty; Archers bombard over walls ignoring wall defense).
 
-### T-010 — Board v2: Angled 2.5D Tabletop View, Decluttered Hexes & 6-Side Walls (Parallel after T-009)
+### T-010 — Board v2: Angled 2.5D Tabletop View, Decluttered Hexes & 6-Side Walls (`DONE` — `4cdc0c1`, merged `eb229e4`)
 * **Owner Files:** `src/ui/hexBoard.js`, `src/ui/styles.css`
 * **Scope:**
   * Add **angled 2.5D tabletop perspective** (`rotateX` tilt + extruded hex bottom bevels & grounded drop shadows) + clean `viewOptions.angledView` toggle.
@@ -110,18 +108,18 @@
   * Render **6-side directional wall bars** on owned hexes (live) and Intel Card hexes (snapshot!), plus clickable edge targets when in "Build Wall Edge" mode.
   * Display compact unit icons (`🛡` Infantry, `🏹` Archers, `🐎` Cavalry) cleanly and highlight Archer bombardment targets & Cavalry 2-hex range.
 
-### T-011 — Bottom Hand v2: Clean Intel Cards with Units & Wall Indicators (Parallel after T-009)
+### T-011 — Bottom Hand v2: Clean Intel Cards with Units & Wall Indicators (`DONE` — `b895ae6`, merged `cb5bd38`)
 * **Owner File:** `src/ui/bottomHand.js`
 * **Scope:**
   * Remove `"Rich"` / `"Std"` text clutter from Hexagon Intel Cards; use clean icons (e.g., `🌾🌾` for rich, `🌾` for normal, `—` for barren).
   * Show snapshot unit breakdown (`🛡/🏹/🐎`) and directional wall count (`🧱×2`) cleanly on cards.
 
-### T-012 — Skill Tree Modal v2: Updated Warfare & Economy Copy (Parallel after T-009)
+### T-012 — Skill Tree Modal v2: Updated Warfare & Economy Copy (`DONE` — `94e4865`, merged `c4c4d9e`)
 * **Owner File:** `src/ui/skillTreeModal.js`
 * **Scope:**
   * Ensure Skill Tree modal cleanly reflects Archers (Tier 1 Warfare), Cavalry (Tier 2 Warfare), Outpost→City upgrades, and 1-Stone directional walls.
 
-### T-013 — App Controller v2: Capital Tithe Picker, Outposts, Bombardment & 2D/3D Toggle (After T-010..T-012)
+### T-013 — App Controller v2: Capital Tithe Picker, Outposts, Bombardment & 2D/3D Toggle (`DONE` — `5a750d4`, merged `3e67bf3`)
 * **Owner File:** `src/main.js`
 * **Scope:**
   * Add **Capital Tithe Picker** buttons each Year (`Choose +1: [🌾 Food] [🪵 Wood] [🪨 Stone]`).
