@@ -7,7 +7,8 @@ import { getPlayerById, getTotalUnits, hasLiveVision } from '../engine/gameEngin
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HEX_SIZE = 44;
-const ISO_Y_SCALE = 0.64;
+const TILT_RAD = 0.72;
+const CAMERA_DIST = 920;
 const EXTRUDE_DY = 10;
 
 const RESOURCE_ICONS = {
@@ -61,38 +62,49 @@ const EXTRUDE_TONES = {
 };
 
 function projectPt(x, y, angled) {
-  return { x, y: angled ? y * ISO_Y_SCALE : y };
+  if (!angled) {
+    return { x, y, scale: 1 };
+  }
+  const yTilted = y * Math.cos(TILT_RAD);
+  const depth = y * Math.sin(TILT_RAD);
+  const scale = CAMERA_DIST / (CAMERA_DIST - depth);
+  return { x: x * scale, y: yTilted * scale, scale };
 }
 
-function isoHexVertices(cx, cy, size, angled) {
-  const yScale = angled ? ISO_Y_SCALE : 1;
+function isoHexVertices(rawX, rawY, size, angled) {
   const verts = [];
   for (let i = 0; i < 6; i++) {
     const angle = (Math.PI / 180) * (60 * i - 30);
-    verts.push({
-      x: cx + size * Math.cos(angle),
-      y: cy + size * Math.sin(angle) * yScale,
-    });
+    const vx = rawX + size * Math.cos(angle);
+    const vy = rawY + size * Math.sin(angle);
+    verts.push(projectPt(vx, vy, angled));
   }
   return verts;
 }
 
-function isoHexPolygonPoints(cx, cy, size, angled) {
-  return isoHexVertices(cx, cy, size, angled)
+function isoHexPolygonPoints(rawX, rawY, size, angled) {
+  return isoHexVertices(rawX, rawY, size, angled)
     .map((v) => `${v.x.toFixed(2)},${v.y.toFixed(2)}`)
     .join(' ');
 }
 
-function isoHexEdgeSegment(cx, cy, size, dirIdx, angled) {
-  const seg = hexEdgeSegment(0, 0, size, dirIdx);
+function isoHexEdgeSegment(rawX, rawY, size, dirIdx, angled) {
+  const seg = hexEdgeSegment(rawX, rawY, size, dirIdx);
   const p1 = projectPt(seg.x1, seg.y1, angled);
   const p2 = projectPt(seg.x2, seg.y2, angled);
   return {
-    x1: Number((cx + p1.x).toFixed(2)),
-    y1: Number((cy + p1.y).toFixed(2)),
-    x2: Number((cx + p2.x).toFixed(2)),
-    y2: Number((cy + p2.y).toFixed(2)),
+    x1: Number(p1.x.toFixed(2)),
+    y1: Number(p1.y.toFixed(2)),
+    x2: Number(p2.x.toFixed(2)),
+    y2: Number(p2.y.toFixed(2)),
   };
+}
+
+function detailTransform(cx, cy, scale) {
+  if (scale === 1) {
+    return `translate(${cx.toFixed(2)}, ${cy.toFixed(2)})`;
+  }
+  return `translate(${cx.toFixed(2)}, ${cy.toFixed(2)}) scale(${scale.toFixed(4)})`;
 }
 
 function formatPolyPts(pts) {
@@ -106,15 +118,17 @@ function getExtrudeTones(resource, isFog) {
 
 /**
  * Renders 3-tone extruded 3D tabletop thickness below a hex's bottom edges (SW, center bevel, SE).
+ * Thickness scales smoothly with perspective depth so closer tiles feel thicker & heavier.
  */
-function renderExtrudedFaces(parent, cx, cy, resource, isFog) {
-  const v = isoHexVertices(cx, cy, HEX_SIZE, true);
+function renderExtrudedFaces(parent, rawX, rawY, scale, resource, isFog) {
+  const v = isoHexVertices(rawX, rawY, HEX_SIZE, true);
   // Pointy-top vertices: v[1]=SE-right, v[2]=bottom, v[3]=SW-left
   const sw = v[3];
   const bot = v[2];
   const se = v[1];
   const tones = getExtrudeTones(resource, isFog);
-  const lipY = EXTRUDE_DY - 3;
+  const extrudeDy = EXTRUDE_DY * scale;
+  const lipY = (EXTRUDE_DY - 3) * scale;
 
   // Left (SW) shadow side face
   parent.appendChild(
@@ -128,7 +142,7 @@ function renderExtrudedFaces(parent, cx, cy, resource, isFog) {
       ]),
       fill: tones.left,
       stroke: '#5e4b35',
-      'stroke-width': 0.7,
+      'stroke-width': (0.7 * scale).toFixed(2),
       'stroke-linejoin': 'round',
     })
   );
@@ -145,7 +159,7 @@ function renderExtrudedFaces(parent, cx, cy, resource, isFog) {
       ]),
       fill: tones.right,
       stroke: '#5e4b35',
-      'stroke-width': 0.7,
+      'stroke-width': (0.7 * scale).toFixed(2),
       'stroke-linejoin': 'round',
     })
   );
@@ -158,13 +172,13 @@ function renderExtrudedFaces(parent, cx, cy, resource, isFog) {
         { x: sw.x, y: sw.y + lipY },
         { x: bot.x, y: bot.y + lipY },
         { x: se.x, y: se.y + lipY },
-        { x: se.x, y: se.y + EXTRUDE_DY },
-        { x: bot.x, y: bot.y + EXTRUDE_DY },
-        { x: sw.x, y: sw.y + EXTRUDE_DY },
+        { x: se.x, y: se.y + extrudeDy },
+        { x: bot.x, y: bot.y + extrudeDy },
+        { x: sw.x, y: sw.y + extrudeDy },
       ]),
       fill: tones.center,
       stroke: '#4a3a28',
-      'stroke-width': 0.75,
+      'stroke-width': (0.75 * scale).toFixed(2),
       'stroke-linejoin': 'round',
     })
   );
@@ -236,6 +250,49 @@ function buildDefs() {
   );
   defs.appendChild(stalePattern);
 
+  // WEGO Queued Order arrowhead markers
+  const marchMarker = svgEl('marker', {
+    id: 'arrow-march',
+    viewBox: '0 0 10 10',
+    refX: 7.5,
+    refY: 5,
+    markerWidth: 6.5,
+    markerHeight: 6.5,
+    orient: 'auto-start-reverse',
+    markerUnits: 'strokeWidth',
+  });
+  marchMarker.appendChild(
+    svgEl('path', {
+      d: 'M 0.5 1.2 L 8.8 5 L 0.5 8.8 L 2.4 5 Z',
+      fill: '#2d7a47',
+      stroke: '#f4e3b2',
+      'stroke-width': 0.85,
+      'stroke-linejoin': 'round',
+    })
+  );
+  defs.appendChild(marchMarker);
+
+  const bombardMarker = svgEl('marker', {
+    id: 'arrow-bombard',
+    viewBox: '0 0 10 10',
+    refX: 7.5,
+    refY: 5,
+    markerWidth: 6.5,
+    markerHeight: 6.5,
+    orient: 'auto-start-reverse',
+    markerUnits: 'strokeWidth',
+  });
+  bombardMarker.appendChild(
+    svgEl('path', {
+      d: 'M 0.5 1.2 L 8.8 5 L 0.5 8.8 L 2.4 5 Z',
+      fill: '#b82920',
+      stroke: '#fff3e6',
+      'stroke-width': 0.8,
+      'stroke-linejoin': 'round',
+    })
+  );
+  defs.appendChild(bombardMarker);
+
   return defs;
 }
 
@@ -255,12 +312,12 @@ function formatUnitsBadge(units) {
 /**
  * Renders crenellated stone-parchment / dark-slate wall bars along any walled edges (0..5).
  */
-function renderDirectionalWalls(group, cx, cy, walls, isAngled) {
+function renderDirectionalWalls(group, rawX, rawY, scale, walls, isAngled) {
   if (!Array.isArray(walls)) return;
 
   for (let dirIdx = 0; dirIdx < 6; dirIdx++) {
     if (!walls[dirIdx]) continue;
-    const seg = isoHexEdgeSegment(cx, cy, HEX_SIZE * 0.92, dirIdx, isAngled);
+    const seg = isoHexEdgeSegment(rawX, rawY, HEX_SIZE * 0.92, dirIdx, isAngled);
 
     const wallGroup = svgEl('g', {
       class: 'hex-wall-bar',
@@ -276,7 +333,7 @@ function renderDirectionalWalls(group, cx, cy, walls, isAngled) {
         x2: seg.x2,
         y2: seg.y2,
         stroke: '#2c3238',
-        'stroke-width': 6.4,
+        'stroke-width': (6.4 * scale).toFixed(2),
         'stroke-linecap': 'butt',
       })
     );
@@ -289,7 +346,7 @@ function renderDirectionalWalls(group, cx, cy, walls, isAngled) {
         x2: seg.x2,
         y2: seg.y2,
         stroke: '#525b63',
-        'stroke-width': 4.4,
+        'stroke-width': (4.4 * scale).toFixed(2),
         'stroke-linecap': 'butt',
       })
     );
@@ -302,8 +359,8 @@ function renderDirectionalWalls(group, cx, cy, walls, isAngled) {
         x2: seg.x2,
         y2: seg.y2,
         stroke: '#e3dac8',
-        'stroke-width': 3.1,
-        'stroke-dasharray': '4.5 3',
+        'stroke-width': (3.1 * scale).toFixed(2),
+        'stroke-dasharray': `${(4.5 * scale).toFixed(2)} ${(3 * scale).toFixed(2)}`,
         'stroke-linecap': 'butt',
       })
     );
@@ -315,11 +372,11 @@ function renderDirectionalWalls(group, cx, cy, walls, isAngled) {
 /**
  * Renders interactive glowing edge pickers on all 6 edges of the hex currently in wall-edit mode.
  */
-function renderWallEdgePickers(group, cx, cy, hexId, walls, callbacks, isAngled) {
+function renderWallEdgePickers(group, rawX, rawY, hexId, walls, callbacks, isAngled) {
   const safeWalls = Array.isArray(walls) ? walls : [false, false, false, false, false, false];
 
   for (let dirIdx = 0; dirIdx < 6; dirIdx++) {
-    const seg = isoHexEdgeSegment(cx, cy, HEX_SIZE * 0.92, dirIdx, isAngled);
+    const seg = isoHexEdgeSegment(rawX, rawY, HEX_SIZE * 0.92, dirIdx, isAngled);
     const isBuilt = Boolean(safeWalls[dirIdx]);
 
     if (isBuilt) {
@@ -388,7 +445,8 @@ function renderWallEdgePickers(group, cx, cy, hexId, walls, callbacks, isAngled)
  * Renders the shared terrain/intel details inside a revealed hex (either live owned tile or static IntelCard).
  * Strictly reads ONLY from the passed `data` object to enforce Fog of War.
  */
-function renderRevealedDetails(group, cx, cy, data, opts) {
+function renderRevealedDetails(group, pos, data, opts) {
+  const { rawX, rawY, cx, cy, scale } = pos;
   const {
     state,
     isOwned,
@@ -405,16 +463,16 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   const stroke = isOwned
     ? ownerColor || '#4d3b2c'
     : ownerColor || '#8f7958';
-  const strokeWidth = isOwned ? 2.6 : ownerColor ? 2.0 : 1.25;
+  const strokeWidth = (isOwned ? 2.6 : ownerColor ? 2.0 : 1.25) * scale;
 
   // Base hex polygon
   group.appendChild(
     svgEl('polygon', {
       class: 'hex-poly',
-      points: isoHexPolygonPoints(cx, cy, HEX_SIZE, isAngled),
+      points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE, isAngled),
       fill,
       stroke,
-      'stroke-width': strokeWidth,
+      'stroke-width': strokeWidth.toFixed(2),
       'stroke-linejoin': 'round',
     })
   );
@@ -423,10 +481,10 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   if (isOwned && ownerColor) {
     group.appendChild(
       svgEl('polygon', {
-        points: isoHexPolygonPoints(cx, cy, HEX_SIZE - 2.6, isAngled),
+        points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 2.6, isAngled),
         fill: 'none',
         stroke: ownerColor,
-        'stroke-width': 1.1,
+        'stroke-width': (1.1 * scale).toFixed(2),
         opacity: 0.45,
         'pointer-events': 'none',
       })
@@ -437,11 +495,11 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   if (!data.ownerId && data.unitOwnerId && unitOwnerColor) {
     group.appendChild(
       svgEl('polygon', {
-        points: isoHexPolygonPoints(cx, cy, HEX_SIZE - 2.2, isAngled),
+        points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 2.2, isAngled),
         fill: 'none',
         stroke: unitOwnerColor,
-        'stroke-width': 2.2,
-        'stroke-dasharray': '5 3',
+        'stroke-width': (2.2 * scale).toFixed(2),
+        'stroke-dasharray': `${(5 * scale).toFixed(2)} ${(3 * scale).toFixed(2)}`,
         'stroke-linejoin': 'round',
         'pointer-events': 'none',
       })
@@ -452,7 +510,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   if (isStale) {
     group.appendChild(
       svgEl('polygon', {
-        points: isoHexPolygonPoints(cx, cy, HEX_SIZE - 1, isAngled),
+        points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 1, isAngled),
         fill: 'url(#stale-sepia-pattern)',
         'pointer-events': 'none',
       })
@@ -460,15 +518,22 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   }
 
   // 6-side directional walls (from live tile.walls or static card.walls)
-  renderDirectionalWalls(group, cx, cy, data.walls, isAngled);
+  renderDirectionalWalls(group, rawX, rawY, scale, data.walls, isAngled);
+
+  // Perspective-scaled inner tile details group centered at (cx, cy)
+  const details = svgEl('g', {
+    class: 'hex-details',
+    transform: detailTransform(cx, cy, scale),
+    'pointer-events': 'none',
+  });
 
   // Top: subtle coordinate label (e.g. D4)
-  const coordY = isAngled ? cy - 18.5 : cy - 28;
-  group.appendChild(
+  const coordY = isAngled ? -18.5 : -28;
+  details.appendChild(
     svgEl(
       'text',
       {
-        x: cx,
+        x: 0,
         y: coordY,
         'text-anchor': 'middle',
         'dominant-baseline': 'central',
@@ -477,19 +542,18 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
         'font-weight': 700,
         fill: hasLiveVision ? '#251c15' : '#574331',
         opacity: hasLiveVision ? 0.92 : 0.82,
-        'pointer-events': 'none',
       },
       data.label
     )
   );
 
   // Building icon (Capital / Upgraded Capital City / City / Outpost) at upper-left
-  const bldgX = isAngled ? cx - 20 : cx - 19;
-  const bldgY = isAngled ? cy - 10 : cy - 14.5;
+  const bldgX = isAngled ? -20 : -19;
+  const bldgY = isAngled ? -10 : -14.5;
   if (data.isCapital) {
     if (data.building === 'city') {
       // Gold-ringed crown for a Capital upgraded into a City
-      group.appendChild(
+      details.appendChild(
         svgEl('circle', {
           cx: bldgX,
           cy: bldgY,
@@ -497,10 +561,9 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
           fill: '#f9e49e',
           stroke: '#9c6615',
           'stroke-width': 1.5,
-          'pointer-events': 'none',
         })
       );
-      group.appendChild(
+      details.appendChild(
         svgEl(
           'text',
           {
@@ -509,13 +572,12 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
             'text-anchor': 'middle',
             'dominant-baseline': 'central',
             'font-size': isAngled ? 10.5 : 12.2,
-            'pointer-events': 'none',
           },
           '👑'
         )
       );
     } else {
-      group.appendChild(
+      details.appendChild(
         svgEl(
           'text',
           {
@@ -524,7 +586,6 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
             'text-anchor': 'middle',
             'dominant-baseline': 'central',
             'font-size': isAngled ? 12 : 14,
-            'pointer-events': 'none',
           },
           '👑'
         )
@@ -532,7 +593,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     }
   } else if (data.building === 'city' || data.building === 'outpost') {
     const icon = data.building === 'city' ? '🏰' : '🏠';
-    group.appendChild(
+    details.appendChild(
       svgEl(
         'text',
         {
@@ -547,7 +608,6 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
             : data.building === 'city'
             ? 13
             : 12,
-          'pointer-events': 'none',
         },
         icon
       )
@@ -557,11 +617,11 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   // Distinct 3 Unclaimed Ruins at upper-right (clear of 2d6 roll token)
   if (data.relic && !data.relic.claimed) {
     const ruinStyle = RUIN_STYLES[data.relic.branchId] || DEFAULT_RUIN_STYLE;
-    const ruinX = isAngled ? cx + 23 : cx + 21;
-    const ruinY = isAngled ? cy - 10.5 : cy - 15;
+    const ruinX = isAngled ? 23 : 21;
+    const ruinY = isAngled ? -10.5 : -15;
     const ruinR = isAngled ? 6.8 : 7.8;
 
-    group.appendChild(
+    details.appendChild(
       svgEl('circle', {
         cx: ruinX,
         cy: ruinY,
@@ -569,10 +629,9 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
         fill: ruinStyle.fill,
         stroke: ruinStyle.stroke,
         'stroke-width': 1.35,
-        'pointer-events': 'none',
       })
     );
-    group.appendChild(
+    details.appendChild(
       svgEl(
         'text',
         {
@@ -583,7 +642,6 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
           'font-size': isAngled ? 9.2 : 10.2,
           'font-weight': 800,
           fill: ruinStyle.textColor,
-          'pointer-events': 'none',
         },
         ruinStyle.emblem
       )
@@ -591,13 +649,13 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   }
 
   // Center row: crisp resource icon slightly left + 2d6 roll token slightly right
-  const centerY = isAngled ? cy : cy - 1;
+  const centerY = isAngled ? 0 : -1;
   if (data.resource && data.resource !== 'none') {
     const iconChar = RESOURCE_ICONS[data.resource] || '';
     const hasDice = data.diceNumber !== null && data.diceNumber !== undefined;
-    const iconX = hasDice ? cx - (isAngled ? 10.5 : 12) : cx;
+    const iconX = hasDice ? -(isAngled ? 10.5 : 12) : 0;
 
-    group.appendChild(
+    details.appendChild(
       svgEl(
         'text',
         {
@@ -606,7 +664,6 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
           'font-size': isAngled ? 14.5 : 16,
-          'pointer-events': 'none',
         },
         iconChar
       )
@@ -619,11 +676,11 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       const isCurrentRoll =
         isOwned && state.lastRoll && state.lastRoll.sum === data.diceNumber;
 
-      const tokenX = cx + (isAngled ? 10 : 11.5);
+      const tokenX = isAngled ? 10 : 11.5;
       const tokenY = centerY;
       const tokenR = isAngled ? 8.8 : 9.8;
 
-      group.appendChild(
+      details.appendChild(
         svgEl('circle', {
           cx: tokenX,
           cy: tokenY,
@@ -635,11 +692,10 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
             ? '#7d5610'
             : '#8a7352',
           'stroke-width': isCurrentRoll ? 2.1 : isSeven ? 1.65 : 1.15,
-          'pointer-events': 'none',
         })
       );
 
-      group.appendChild(
+      details.appendChild(
         svgEl(
           'text',
           {
@@ -651,7 +707,6 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
             'font-size': isAngled ? 10 : 10.8,
             'font-weight': 800,
             fill: isSeven ? '#1f140b' : isHighProb ? '#8c2620' : '#251c15',
-            'pointer-events': 'none',
           },
           data.diceNumber
         )
@@ -659,14 +714,13 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
     }
   } else {
     // Barren / no-resource terrain: subtle rock dot only (no roll token)
-    group.appendChild(
+    details.appendChild(
       svgEl('circle', {
-        cx,
+        cx: 0,
         cy: centerY,
         r: 2.5,
         fill: '#9e8d74',
         opacity: 0.65,
-        'pointer-events': 'none',
       })
     );
   }
@@ -675,7 +729,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
   const hasUnits = getTotalUnits(data.units) > 0;
   if (hasUnits) {
     const { text: unitText, partsCount } = formatUnitsBadge(data.units);
-    const badgeY = isAngled ? cy + 14 : cy + 18;
+    const badgeY = isAngled ? 14 : 18;
     const badgeH = isAngled ? 11.8 : 13.5;
     const badgeFill = unitOwnerColor || ownerColor || '#3d2c20';
     const badgeWidth =
@@ -694,12 +748,11 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
 
     const unitGroup = svgEl('g', {
       opacity: movedThisYear ? 0.5 : 1,
-      'pointer-events': 'none',
     });
 
     unitGroup.appendChild(
       svgEl('rect', {
-        x: cx - badgeWidth / 2,
+        x: -badgeWidth / 2,
         y: badgeY - badgeH / 2,
         width: badgeWidth,
         height: badgeH,
@@ -715,7 +768,7 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       svgEl(
         'text',
         {
-          x: cx,
+          x: 0,
           y: badgeY + 0.4,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
@@ -728,25 +781,24 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
       )
     );
 
-    group.appendChild(unitGroup);
+    details.appendChild(unitGroup);
   }
 
   // Stale Intel year pill ONLY on non-live static intel from a past year (observedYear < state.year)
   if (!hasLiveVision && isStale && observedYear !== null && observedYear !== undefined) {
-    const pillX = cx;
     const pillY = isAngled
       ? hasUnits
-        ? cy + 23
-        : cy + 15.5
+        ? 23
+        : 15.5
       : hasUnits
-      ? cy + 29
-      : cy + 21;
+      ? 29
+      : 21;
     const pillW = 24;
     const pillH = isAngled ? 9.5 : 10.5;
 
-    group.appendChild(
+    details.appendChild(
       svgEl('rect', {
-        x: pillX - pillW / 2,
+        x: -pillW / 2,
         y: pillY - pillH / 2,
         width: pillW,
         height: pillH,
@@ -755,14 +807,13 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
         fill: '#5c4124',
         stroke: '#d4a238',
         'stroke-width': 0.85,
-        'pointer-events': 'none',
       })
     );
-    group.appendChild(
+    details.appendChild(
       svgEl(
         'text',
         {
-          x: pillX,
+          x: 0,
           y: pillY + 0.3,
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
@@ -770,60 +821,66 @@ function renderRevealedDetails(group, cx, cy, data, opts) {
           'font-size': isAngled ? 6.8 : 7.4,
           'font-weight': 700,
           fill: '#f5dfad',
-          'pointer-events': 'none',
         },
         observedYear
       )
     );
   }
+
+  group.appendChild(details);
 }
 
 /**
  * Renders a shrouded fog hex showing ONLY coordinate label and subtle cartographic marks.
  */
-function renderFogHex(group, cx, cy, label, isAngled) {
-  const yScale = isAngled ? ISO_Y_SCALE : 1;
+function renderFogHex(group, pos, label, isAngled) {
+  const { rawX, rawY, cx, cy, scale } = pos;
+  const yScale = isAngled ? Math.cos(TILT_RAD) : 1;
 
   group.appendChild(
     svgEl('polygon', {
       class: 'hex-poly',
-      points: isoHexPolygonPoints(cx, cy, HEX_SIZE, isAngled),
+      points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE, isAngled),
       fill: 'url(#fog-parchment-pattern)',
       stroke: '#b8a27b',
-      'stroke-width': 1.2,
+      'stroke-width': (1.2 * scale).toFixed(2),
       'stroke-linejoin': 'round',
     })
   );
 
+  const details = svgEl('g', {
+    class: 'hex-details',
+    transform: detailTransform(cx, cy, scale),
+    'pointer-events': 'none',
+  });
+
   // Subtle cartographic mist lines
-  group.appendChild(
+  details.appendChild(
     svgEl('path', {
-      d: `M ${cx - 14} ${(cy + 12 * yScale).toFixed(2)} Q ${cx - 7} ${(cy + 9 * yScale).toFixed(2)} ${cx} ${(cy + 12 * yScale).toFixed(2)} T ${cx + 14} ${(cy + 12 * yScale).toFixed(2)}`,
+      d: `M -14 ${(12 * yScale).toFixed(2)} Q -7 ${(9 * yScale).toFixed(2)} 0 ${(12 * yScale).toFixed(2)} T 14 ${(12 * yScale).toFixed(2)}`,
       fill: 'none',
       stroke: '#a8926d',
       'stroke-width': 1,
       opacity: 0.55,
-      'pointer-events': 'none',
     })
   );
-  group.appendChild(
+  details.appendChild(
     svgEl('path', {
-      d: `M ${cx - 9} ${(cy - 13 * yScale).toFixed(2)} Q ${cx} ${(cy - 16 * yScale).toFixed(2)} ${cx + 9} ${(cy - 13 * yScale).toFixed(2)}`,
+      d: `M -9 ${(-13 * yScale).toFixed(2)} Q 0 ${(-16 * yScale).toFixed(2)} 9 ${(-13 * yScale).toFixed(2)}`,
       fill: 'none',
       stroke: '#a8926d',
       'stroke-width': 0.9,
       opacity: 0.45,
-      'pointer-events': 'none',
     })
   );
 
   // Coordinate label only
-  group.appendChild(
+  details.appendChild(
     svgEl(
       'text',
       {
-        x: cx,
-        y: cy,
+        x: 0,
+        y: 0,
         'text-anchor': 'middle',
         'dominant-baseline': 'central',
         'font-family': 'Cinzel, Georgia, serif',
@@ -831,11 +888,279 @@ function renderFogHex(group, cx, cy, label, isAngled) {
         'font-weight': 700,
         fill: '#6f5b43',
         opacity: 0.9,
-        'pointer-events': 'none',
       },
       label
     )
   );
+
+  group.appendChild(details);
+}
+
+/**
+ * Renders the active viewer's own queued WEGO orders above the hex grid
+ * (march arrows, bombard arcs, outpost previews, and wall edge previews).
+ * Strictly reads ONLY `viewer.queuedOrders` — never rivals' orders.
+ */
+function renderQueuedOrdersLayer(viewer, posById, isAngled) {
+  const orders = Array.isArray(viewer?.queuedOrders) ? viewer.queuedOrders : [];
+  const layer = svgEl('g', {
+    class: 'queued-orders-layer',
+    'pointer-events': 'none',
+  });
+
+  if (orders.length === 0) return layer;
+
+  for (const order of orders) {
+    if (!order || !order.type) continue;
+
+    if (order.type === 'march') {
+      const from = posById.get(order.fromHexId);
+      const to = posById.get(order.toHexId);
+      if (!from || !to) continue;
+
+      const dx = to.cx - from.cx;
+      const dy = to.cy - from.cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) continue;
+
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const startInset = Math.min(10 * from.scale, dist * 0.22);
+      const endInset = Math.min(13 * to.scale, dist * 0.26);
+      const sx = from.cx + ux * startInset;
+      const sy = from.cy + uy * startInset;
+      const ex = to.cx - ux * endInset;
+      const ey = to.cy - uy * endInset;
+
+      // Subtle curve so overlapping or adjacent arrows stay readable
+      const nx = -uy;
+      const ny = ux;
+      const bend = Math.min(11, dist * 0.12);
+      const mx = (sx + ex) / 2 + nx * bend;
+      const my = (sy + ey) / 2 + ny * bend;
+      const d = `M ${sx.toFixed(2)} ${sy.toFixed(2)} Q ${mx.toFixed(2)} ${my.toFixed(2)} ${ex.toFixed(2)} ${ey.toFixed(2)}`;
+
+      const marchGroup = svgEl('g', { class: 'queued-order queued-order-march' });
+      // Subtle parchment halo behind arrow for crisp contrast
+      marchGroup.appendChild(
+        svgEl('path', {
+          d,
+          fill: 'none',
+          stroke: 'rgba(248, 242, 228, 0.85)',
+          'stroke-width': 6,
+          'stroke-linecap': 'round',
+        })
+      );
+      marchGroup.appendChild(
+        svgEl('path', {
+          d,
+          fill: 'none',
+          stroke: '#2d7a47',
+          'stroke-width': 3,
+          'stroke-linecap': 'round',
+          'marker-end': 'url(#arrow-march)',
+        })
+      );
+      layer.appendChild(marchGroup);
+    } else if (order.type === 'bombard') {
+      const from = posById.get(order.fromHexId);
+      const to = posById.get(order.toHexId);
+      if (!from || !to) continue;
+
+      const dx = to.cx - from.cx;
+      const dy = to.cy - from.cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) continue;
+
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const startInset = Math.min(9 * from.scale, dist * 0.2);
+      const endInset = Math.min(13 * to.scale, dist * 0.25);
+      const sx = from.cx + ux * startInset;
+      const sy = from.cy + uy * startInset;
+      const ex = to.cx - ux * endInset;
+      const ey = to.cy - uy * endInset;
+
+      // High ballistic arc lifted upward in screen Y
+      const lift = Math.max(20, dist * 0.25);
+      const mx = (sx + ex) / 2;
+      const my = (sy + ey) / 2 - lift;
+      const d = `M ${sx.toFixed(2)} ${sy.toFixed(2)} Q ${mx.toFixed(2)} ${my.toFixed(2)} ${ex.toFixed(2)} ${ey.toFixed(2)}`;
+
+      // Midpoint of quadratic Bezier at t = 0.5
+      const midX = 0.25 * sx + 0.5 * mx + 0.25 * ex;
+      const midY = 0.25 * sy + 0.5 * my + 0.25 * ey;
+      const avgScale = (from.scale + to.scale) / 2;
+
+      const bombardGroup = svgEl('g', { class: 'queued-order queued-order-bombard' });
+      bombardGroup.appendChild(
+        svgEl('path', {
+          d,
+          fill: 'none',
+          stroke: 'rgba(248, 242, 228, 0.8)',
+          'stroke-width': 5.2,
+          'stroke-linecap': 'round',
+        })
+      );
+      bombardGroup.appendChild(
+        svgEl('path', {
+          d,
+          fill: 'none',
+          stroke: '#b82920',
+          'stroke-width': 2.6,
+          'stroke-dasharray': '5 3',
+          'stroke-linecap': 'round',
+          'marker-end': 'url(#arrow-bombard)',
+        })
+      );
+
+      // Midpoint 🏹 dot badge
+      const midBadge = svgEl('g', {
+        transform: detailTransform(midX, midY, avgScale),
+      });
+      midBadge.appendChild(
+        svgEl('circle', {
+          cx: 0,
+          cy: 0,
+          r: 8.2,
+          fill: '#fff5ec',
+          stroke: '#b82920',
+          'stroke-width': 1.4,
+        })
+      );
+      midBadge.appendChild(
+        svgEl(
+          'text',
+          {
+            x: 0,
+            y: 0.4,
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+            'font-size': 9.2,
+          },
+          '🏹'
+        )
+      );
+      bombardGroup.appendChild(midBadge);
+      layer.appendChild(bombardGroup);
+    } else if (order.type === 'outpost') {
+      const target = posById.get(order.hexId);
+      if (!target) continue;
+
+      const outpostGroup = svgEl('g', { class: 'queued-order queued-order-outpost' });
+      outpostGroup.appendChild(
+        svgEl('polygon', {
+          points: isoHexPolygonPoints(target.rawX, target.rawY, HEX_SIZE - 3.2, isAngled),
+          fill: 'rgba(224, 176, 67, 0.14)',
+          stroke: '#d4a238',
+          'stroke-width': (2.4 * target.scale).toFixed(2),
+          'stroke-dasharray': `${(5 * target.scale).toFixed(2)} ${(3 * target.scale).toFixed(2)}`,
+          'stroke-linejoin': 'round',
+        })
+      );
+
+      const badge = svgEl('g', {
+        transform: detailTransform(target.cx, target.cy, target.scale),
+      });
+      const badgeX = -17;
+      const badgeY = isAngled ? -10 : -14.5;
+      badge.appendChild(
+        svgEl('rect', {
+          x: badgeX - 13,
+          y: badgeY - 7.5,
+          width: 26,
+          height: 15,
+          rx: 6.5,
+          ry: 6.5,
+          fill: '#fef3cf',
+          stroke: '#b57f14',
+          'stroke-width': 1.25,
+        })
+      );
+      badge.appendChild(
+        svgEl(
+          'text',
+          {
+            x: badgeX,
+            y: badgeY + 0.4,
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+            'font-family': 'Cinzel, Georgia, serif',
+            'font-size': 8.8,
+            'font-weight': 800,
+            fill: '#5c3b08',
+          },
+          '🏠?'
+        )
+      );
+      outpostGroup.appendChild(badge);
+      layer.appendChild(outpostGroup);
+    } else if (order.type === 'wall') {
+      const target = posById.get(order.hexId);
+      if (
+        !target ||
+        !Number.isInteger(order.edgeIndex) ||
+        order.edgeIndex < 0 ||
+        order.edgeIndex > 5
+      ) {
+        continue;
+      }
+
+      const seg = isoHexEdgeSegment(
+        target.rawX,
+        target.rawY,
+        HEX_SIZE * 0.92,
+        order.edgeIndex,
+        isAngled
+      );
+
+      const wallGroup = svgEl('g', {
+        class: 'queued-order queued-order-wall',
+        'data-edge': order.edgeIndex,
+      });
+      // Soft glowing amber halo
+      wallGroup.appendChild(
+        svgEl('line', {
+          x1: seg.x1,
+          y1: seg.y1,
+          x2: seg.x2,
+          y2: seg.y2,
+          stroke: 'rgba(245, 176, 46, 0.5)',
+          'stroke-width': (8.4 * target.scale).toFixed(2),
+          'stroke-linecap': 'round',
+        })
+      );
+      // Dashed glowing amber wall bar
+      wallGroup.appendChild(
+        svgEl('line', {
+          x1: seg.x1,
+          y1: seg.y1,
+          x2: seg.x2,
+          y2: seg.y2,
+          stroke: '#e59a16',
+          'stroke-width': (4.6 * target.scale).toFixed(2),
+          'stroke-dasharray': `${(5 * target.scale).toFixed(2)} ${(3 * target.scale).toFixed(2)}`,
+          'stroke-linecap': 'butt',
+        })
+      );
+      // Crisp sunlit inner crest
+      wallGroup.appendChild(
+        svgEl('line', {
+          x1: seg.x1,
+          y1: seg.y1,
+          x2: seg.x2,
+          y2: seg.y2,
+          stroke: '#fff4cf',
+          'stroke-width': (1.7 * target.scale).toFixed(2),
+          'stroke-dasharray': `${(5 * target.scale).toFixed(2)} ${(3 * target.scale).toFixed(2)}`,
+          'stroke-linecap': 'butt',
+        })
+      );
+      layer.appendChild(wallGroup);
+    }
+  }
+
+  return layer;
 }
 
 /**
@@ -875,10 +1200,7 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
   const viewer = viewerPlayerId ? getPlayerById(state, viewerPlayerId) : null;
   const tiles = Object.values(state.tiles);
 
-  // Compute tight, centered viewBox around all 61 projected hexes
-  const yScale = isAngled ? ISO_Y_SCALE : 1;
-  const halfW = (Math.sqrt(3) / 2) * HEX_SIZE;
-  const halfH = HEX_SIZE * yScale;
+  // Compute tight, centered viewBox from all projected hex vertices (including scaled extrusion)
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -886,20 +1208,32 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
 
   const positioned = tiles.map((tile) => {
     const raw = axialToPixel(tile.q, tile.r, HEX_SIZE);
-    const { x, y } = projectPt(raw.x, raw.y, isAngled);
-    if (x - halfW < minX) minX = x - halfW;
-    if (x + halfW > maxX) maxX = x + halfW;
-    if (y - halfH < minY) minY = y - halfH;
-    if (y + halfH > maxY) maxY = y + halfH;
-    return { tile, cx: x, cy: y };
+    const center = projectPt(raw.x, raw.y, isAngled);
+    const verts = isoHexVertices(raw.x, raw.y, HEX_SIZE, isAngled);
+    const extrudeBottom = isAngled ? EXTRUDE_DY * center.scale : 0;
+
+    for (const v of verts) {
+      if (v.x < minX) minX = v.x;
+      if (v.x > maxX) maxX = v.x;
+      if (v.y < minY) minY = v.y;
+      if (v.y + extrudeBottom > maxY) maxY = v.y + extrudeBottom;
+    }
+
+    return {
+      tile,
+      rawX: raw.x,
+      rawY: raw.y,
+      cx: center.x,
+      cy: center.y,
+      scale: center.scale,
+    };
   });
 
   const pad = 14;
-  const bottomExtra = isAngled ? EXTRUDE_DY + 4 : 0;
   const vbX = (minX - pad).toFixed(2);
   const vbY = (minY - pad).toFixed(2);
   const vbW = (maxX - minX + pad * 2).toFixed(2);
-  const vbH = (maxY - minY + pad * 2 + bottomExtra).toFixed(2);
+  const vbH = (maxY - minY + pad * 2).toFixed(2);
 
   const svgClasses = ['hex-svg'];
   if (scoutMode) svgClasses.push('scout-mode');
@@ -922,7 +1256,7 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
     });
 
     const depthOrdered = [...positioned].sort((a, b) => a.cy - b.cy);
-    for (const { tile, cx, cy } of depthOrdered) {
+    for (const { tile, rawX, rawY, scale } of depthOrdered) {
       const liveVision = Boolean(viewer && hasLiveVision(state, viewer.id, tile.id));
       const intelCard =
         !liveVision && viewer && viewer.intelCards ? viewer.intelCards[tile.id] : null;
@@ -933,7 +1267,7 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
         ? intelCard.resource
         : 'none';
 
-      renderExtrudedFaces(bevelsGroup, cx, cy, resource, isFog);
+      renderExtrudedFaces(bevelsGroup, rawX, rawY, scale, resource, isFog);
     }
 
     svg.appendChild(bevelsGroup);
@@ -952,7 +1286,8 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
     return score(a.tile.id) - score(b.tile.id);
   });
 
-  for (const { tile, cx, cy } of sorted) {
+  for (const pos of sorted) {
+    const { tile, rawX, rawY, cx, cy, scale } = pos;
     const isMarchTarget = marchTargetSet.has(tile.id);
     const isBombardTarget = bombardTargetSet.has(tile.id);
     const isOutpostTarget = outpostTargetSet.has(tile.id);
@@ -980,7 +1315,7 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
       // Live vision: owned, troop-occupied, Live Spy, or Watchtower-adjacent hex renders live tile state
       const liveOwner = tile.ownerId ? getPlayerById(state, tile.ownerId) : null;
       const liveUnitOwner = tile.unitOwnerId ? getPlayerById(state, tile.unitOwnerId) : null;
-      renderRevealedDetails(group, cx, cy, tile, {
+      renderRevealedDetails(group, pos, tile, {
         state,
         isOwned,
         hasLiveVision: true,
@@ -1000,73 +1335,79 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
         // Subtle teal ring indicating active Live Spy surveillance
         group.appendChild(
           svgEl('polygon', {
-            points: isoHexPolygonPoints(cx, cy, HEX_SIZE - 2.4, isAngled),
+            points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 2.4, isAngled),
             fill: 'none',
             stroke: '#2c7a7b',
-            'stroke-width': 2.1,
-            'stroke-dasharray': '6 3',
+            'stroke-width': (2.1 * scale).toFixed(2),
+            'stroke-dasharray': `${(6 * scale).toFixed(2)} ${(3 * scale).toFixed(2)}`,
             'stroke-linejoin': 'round',
             opacity: 0.9,
             'pointer-events': 'none',
           })
         );
         // Crisp Live Spy badge in bottom-right corner
-        const spyY = cy + (isAngled ? 12 : 20);
-        group.appendChild(
+        const spyBadge = svgEl('g', {
+          transform: detailTransform(cx, cy, scale),
+          'pointer-events': 'none',
+        });
+        const spyY = isAngled ? 12 : 20;
+        spyBadge.appendChild(
           svgEl('circle', {
-            cx: cx + 18,
+            cx: 18,
             cy: spyY,
             r: 7.4,
             fill: '#e6fffa',
             stroke: '#2c7a7b',
             'stroke-width': 1.4,
-            'pointer-events': 'none',
           })
         );
-        group.appendChild(
+        spyBadge.appendChild(
           svgEl(
             'text',
             {
-              x: cx + 18,
+              x: 18,
               y: spyY + 0.4,
               'text-anchor': 'middle',
               'dominant-baseline': 'central',
               'font-size': 9,
-              'pointer-events': 'none',
             },
             '👁'
           )
         );
+        group.appendChild(spyBadge);
       } else if (isWatchtowerOnly) {
         // Subtle muted Watchtower border-vision badge in bottom-right corner
-        const wtY = cy + (isAngled ? 12 : 20);
-        group.appendChild(
+        const wtBadge = svgEl('g', {
+          transform: detailTransform(cx, cy, scale),
+          'pointer-events': 'none',
+        });
+        const wtY = isAngled ? 12 : 20;
+        wtBadge.appendChild(
           svgEl('circle', {
-            cx: cx + 18,
+            cx: 18,
             cy: wtY,
             r: 6.8,
             fill: 'rgba(246, 239, 224, 0.88)',
             stroke: '#78634d',
             'stroke-width': 1.1,
             opacity: 0.9,
-            'pointer-events': 'none',
           })
         );
-        group.appendChild(
+        wtBadge.appendChild(
           svgEl(
             'text',
             {
-              x: cx + 18,
+              x: 18,
               y: wtY + 0.4,
               'text-anchor': 'middle',
               'dominant-baseline': 'central',
               'font-size': 8.2,
               opacity: 0.85,
-              'pointer-events': 'none',
             },
             '🔭'
           )
         );
+        group.appendChild(wtBadge);
       }
     } else if (intelCard) {
       // Static Intel: strictly render ONLY from viewer.intelCards[tile.id]
@@ -1078,7 +1419,7 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
         : null;
       const isStale = intelCard.observedYear < state.year;
 
-      renderRevealedDetails(group, cx, cy, intelCard, {
+      renderRevealedDetails(group, pos, intelCard, {
         state,
         isOwned: false,
         hasLiveVision: false,
@@ -1091,18 +1432,18 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
       });
     } else {
       // Shrouded Fog: coordinate label + subtle cartographic marks ONLY
-      renderFogHex(group, cx, cy, tile.label, isAngled);
+      renderFogHex(group, pos, tile.label, isAngled);
     }
 
     // Secondary inner dashed ring if a hex is simultaneously a march target and bombard target
     if (isMarchTarget && isBombardTarget) {
       group.appendChild(
         svgEl('polygon', {
-          points: isoHexPolygonPoints(cx, cy, HEX_SIZE - 4.2, isAngled),
+          points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 4.2, isAngled),
           fill: 'none',
           stroke: '#2e7d32',
-          'stroke-width': 2.2,
-          'stroke-dasharray': '4 3',
+          'stroke-width': (2.2 * scale).toFixed(2),
+          'stroke-dasharray': `${(4 * scale).toFixed(2)} ${(3 * scale).toFixed(2)}`,
           'stroke-linejoin': 'round',
           'pointer-events': 'none',
         })
@@ -1131,19 +1472,23 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
         // Highlight border for ranked hex
         group.appendChild(
           svgEl('polygon', {
-            points: isoHexPolygonPoints(cx, cy, HEX_SIZE - 2.2, isAngled),
+            points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 2.2, isAngled),
             fill: 'none',
             stroke: style.color,
-            'stroke-width': 3.4,
+            'stroke-width': (3.4 * scale).toFixed(2),
             'stroke-linejoin': 'round',
             'pointer-events': 'none',
           })
         );
 
         // Crisp rank badge pill at upper-left (clear of coordinate label & Relic star)
-        const badgeX = cx - 18;
-        const badgeY = cy - (isAngled ? 10 : 15);
-        group.appendChild(
+        const rankBadge = svgEl('g', {
+          transform: detailTransform(cx, cy, scale),
+          'pointer-events': 'none',
+        });
+        const badgeX = -18;
+        const badgeY = isAngled ? -10 : -15;
+        rankBadge.appendChild(
           svgEl('rect', {
             x: badgeX - 13,
             y: badgeY - 8,
@@ -1154,10 +1499,9 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
             fill: style.color,
             stroke: '#251c15',
             'stroke-width': 1.2,
-            'pointer-events': 'none',
           })
         );
-        group.appendChild(
+        rankBadge.appendChild(
           svgEl(
             'text',
             {
@@ -1169,20 +1513,20 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
               'font-size': 9.2,
               'font-weight': 800,
               fill: style.textColor,
-              'pointer-events': 'none',
             },
             style.label
           )
         );
+        group.appendChild(rankBadge);
       } else {
         // Subtle dashed gold outline for eligible unranked scouted hexes
         group.appendChild(
           svgEl('polygon', {
-            points: isoHexPolygonPoints(cx, cy, HEX_SIZE - 2.5, isAngled),
+            points: isoHexPolygonPoints(rawX, rawY, HEX_SIZE - 2.5, isAngled),
             fill: 'rgba(224, 176, 67, 0.08)',
             stroke: '#d4a238',
-            'stroke-width': 2.2,
-            'stroke-dasharray': '5 3',
+            'stroke-width': (2.2 * scale).toFixed(2),
+            'stroke-dasharray': `${(5 * scale).toFixed(2)} ${(3 * scale).toFixed(2)}`,
             'stroke-linejoin': 'round',
             'pointer-events': 'none',
           })
@@ -1192,7 +1536,7 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
 
     // Interactive 6-side wall edge pickers when fortifying this hex
     if (wallEditHexId === tile.id && isOwned) {
-      renderWallEdgePickers(group, cx, cy, tile.id, tile.walls, callbacks, isAngled);
+      renderWallEdgePickers(group, rawX, rawY, tile.id, tile.walls, callbacks, isAngled);
     }
 
     // Click handler
@@ -1206,6 +1550,9 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
   }
 
   svg.appendChild(gridGroup);
+
+  const posById = new Map(positioned.map((p) => [p.tile.id, p]));
+  svg.appendChild(renderQueuedOrdersLayer(viewer, posById, isAngled));
 
   container.innerHTML = '';
   container.appendChild(svg);
