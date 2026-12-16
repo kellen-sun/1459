@@ -500,8 +500,8 @@ export function resolveSimultaneousCapitals(state) {
     tile.ownerId = player.id;
     tile.building = 'outpost';
     tile.isCapital = true;
-    tile.unitOwnerId = player.id;
-    tile.units = { infantry: 2, archers: 0, cavalry: 0, siege: 0 };
+    tile.unitOwnerId = null;
+    tile.units = { infantry: 0, archers: 0, cavalry: 0, siege: 0 };
     player.capitalHexId = pick.hexId;
     player.intelCards[pick.hexId] = createIntelSnapshot(tile, state.year);
     claimRelicIfPresent(state, player, tile);

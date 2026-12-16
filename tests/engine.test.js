@@ -384,8 +384,9 @@ test('Turn 0 Draft: simultaneous resolution enforces >= 2 hex spacing, Outpost C
     assertEq(cap.ownerId, p.id, `${p.id} owns capital`);
     assertEq(cap.building, 'outpost', `${p.id} capital starts as outpost`);
     assertEq(cap.isCapital, true, `${p.id} capital has isCapital=true`);
-    assertEq(cap.unitOwnerId, p.id, `${p.id} unitOwnerId on capital`);
-    assertEq(cap.units.infantry, 2, `${p.id} starts with 2 infantry`);
+    assertEq(cap.unitOwnerId, null, `${p.id} unitOwnerId starts null on empty capital`);
+    assertEq(getTotalUnits(cap.units), 0, `${p.id} capital starts with 0 total units`);
+    assertEq(cap.units.infantry, 0, `${p.id} starts with 0 infantry`);
     assertEq(cap.units.archers, 0, `${p.id} starts with 0 archers`);
     assertEq(cap.units.cavalry, 0, `${p.id} starts with 0 cavalry`);
     assertEq(cap.units.siege, 0, `${p.id} starts with 0 siege`);
@@ -450,8 +451,8 @@ function createPlayingState(playerCount = 2, capitalCoords = [hexKey(-2, 0), hex
     capTile.ownerId = p.id;
     capTile.building = 'outpost';
     capTile.isCapital = true;
-    capTile.unitOwnerId = p.id;
-    capTile.units = { infantry: 2, archers: 0, cavalry: 0, siege: 0 };
+    capTile.unitOwnerId = null;
+    capTile.units = { infantry: 0, archers: 0, cavalry: 0, siege: 0 };
     p.capitalHexId = capId;
     p.intelCards[capId] = createIntelSnapshot(capTile, state.year);
   }
@@ -609,7 +610,7 @@ test('Scouting & Vision: On-Foot (T0), Scout Bird (T1), Wide Sweep triangle (T2)
   endPlayerTurn(state);
   assertEq(state.year, START_YEAR + 1, 'year advanced');
   assertEq(p1.intelCards[p2CapId].observedYear, START_YEAR + 1, 'Live Spy auto-refreshed observedYear');
-  assertEq(p1.intelCards[p2CapId].units.infantry, 3, 'Live Spy sees updated enemy garrison');
+  assertEq(p1.intelCards[p2CapId].units.infantry, 1, 'Live Spy sees updated enemy garrison');
 
   // Construction T3 Watchtowers: grants live vision & auto-refreshes all hexes adjacent to owned tiles
   const watchTarget = hexKey(-2, 1); // adjacent to p1 capital (-2, 0)
@@ -633,6 +634,9 @@ test('Combat & Movement: marching into neutral hex occupies WITHOUT auto-claimin
   const neutralTile = state.tiles[neutralId];
   neutralTile.resource = 'stone';
   neutralTile.diceNumber = 7;
+
+  state.tiles[p1.capitalHexId].unitOwnerId = p1.id;
+  state.tiles[p1.capitalHexId].units.infantry = 2;
 
   const marchRes = marchArmy(state, p1.id, p1.capitalHexId, neutralId);
   assertEq(marchRes.ok, true, 'march into neutral hex succeeds');
@@ -660,6 +664,12 @@ test('Combat & Walls: 6-side Stone Wall hard-blocks Infantry & Cavalry (1-hex an
   const midId = hexKey(0, 0);
   const p2CapId = hexKey(1, 0);
   const p2Cap = state.tiles[p2CapId];
+
+  // Seed starting garrisons on both Capitals for combat & wall tests
+  state.tiles[p1CapId].unitOwnerId = p1.id;
+  state.tiles[p1CapId].units.infantry = 2;
+  p2Cap.unitOwnerId = p2.id;
+  p2Cap.units.infantry = 2;
 
   // Give P2 Construction T1 and build a West wall (dir index 3: W, facing (0,0)) on P2's Capital
   p2.skills.construction = 1;
@@ -817,7 +827,10 @@ test('Victory & Elimination: capturing enemy Capital eliminates that House and t
   assertEq(state.pendingTrades.length, 1, '1 pending trade before elimination');
 
   // Give P1 overwhelming force and march onto P2's Capital
+  state.tiles[p1CapId].unitOwnerId = p1.id;
   state.tiles[p1CapId].units.infantry = 6;
+  state.tiles[p2CapId].unitOwnerId = p2.id;
+  state.tiles[p2CapId].units.infantry = 2;
   const res = withMockedRandom([0.99, 0.99, 0.0, 0.0], () =>
     marchArmy(state, p1.id, p1CapId, p2CapId)
   );
@@ -849,6 +862,8 @@ test('WEGO Queueing: order queueing reserves resources, replaces march/bombard f
   p1.skills.construction = 1;
   p1.resources = { food: 2, wood: 2, stone: 2 };
   p1.intelCards[midId] = createIntelSnapshot(state.tiles[midId], state.year);
+  state.tiles[p1CapId].unitOwnerId = p1.id;
+  state.tiles[p1CapId].units.infantry = 2;
 
   // Queue Wall (reserves 1 Stone)
   const wallRes = queueBuildEdgeWall(state, p1.id, p1CapId, 0);
@@ -898,6 +913,8 @@ test('WEGO Phase A vs Phase C: newly raised Stone Wall blocks enemy Infantry Mar
   const wallEdgeOnP2 = oppositeDirection(dirP1ToP2);
 
   // P2 queues Stone Wall on that edge; P1 simultaneously queues Infantry March across it
+  p1Cap.unitOwnerId = p1.id;
+  p1Cap.units.infantry = 2;
   p2.skills.construction = 1;
   p2.resources.stone = 2;
   assertEq(queueBuildEdgeWall(state, p2.id, p2CapId, wallEdgeOnP2).ok, true, 'p2 queues wall');
@@ -994,7 +1011,9 @@ test('WEGO Phase C: Shared Destination (A -> C <- B) triggers converging clash a
   const hexA = hexKey(-1, 0);
   const hexB = hexKey(1, 0);
   const hexC = hexKey(0, 0);
+  state.tiles[hexA].unitOwnerId = p1.id;
   state.tiles[hexA].units = { infantry: 3, archers: 0, cavalry: 0, siege: 0 };
+  state.tiles[hexB].unitOwnerId = p2.id;
   state.tiles[hexB].units = { infantry: 2, archers: 0, cavalry: 0, siege: 0 };
 
   assertEq(queueMarch(state, p1.id, hexA, hexC).ok, true, 'p1 queues A -> C');
@@ -1022,6 +1041,8 @@ test('WEGO Lock-In Cycle: lockInYearOrders advances through surviving Houses, re
   const startYear = state.year;
 
   // Queue a march for p1 to confirm queues clear on resolution
+  state.tiles[hexKey(-2, 0)].unitOwnerId = p1.id;
+  state.tiles[hexKey(-2, 0)].units.infantry = 2;
   assertEq(queueMarch(state, p1.id, hexKey(-2, 0), hexKey(-1, 0)).ok, true, 'p1 queues march');
 
   assertEq(getLockedInProgress(state).lockedCount, 0, '0 locked initially');

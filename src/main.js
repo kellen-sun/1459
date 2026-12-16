@@ -18,16 +18,18 @@ import {
   merchantExchange,
   scoutHex,
   unlockSkillTier,
-  buildOutpost,
   buildCity,
-  buildEdgeWall,
   recruitUnit,
   getValidMarchTargets,
-  bombardHex,
-  marchArmy,
   proposeTrade,
   respondToTrade,
-  endPlayerTurn,
+  queueBuildEdgeWall,
+  queueBuildOutpost,
+  queueBombard,
+  queueMarch,
+  cancelQueuedOrder,
+  lockInYearOrders,
+  getLockedInProgress,
 } from './engine/gameEngine.js';
 import { AXIAL_DIRS, getNeighborIds } from './engine/hex.js';
 import { hasSkill, canAfford } from './engine/skillTree.js';
@@ -131,8 +133,14 @@ function getOutpostTargetIds() {
   if (state.phase !== 'playing') return [];
   const activePlayer = getActivePlayer(state);
   if (!activePlayer) return [];
+  const queuedOutpostHexes = new Set(
+    (activePlayer.queuedOrders || [])
+      .filter((o) => o.type === 'outpost')
+      .map((o) => o.hexId)
+  );
   const targets = [];
   for (const hexId of Object.keys(activePlayer.intelCards || {})) {
+    if (queuedOutpostHexes.has(hexId)) continue;
     const tile = state.tiles[hexId];
     if (!tile || tile.ownerId) continue;
     if (tile.unitOwnerId && tile.unitOwnerId !== activePlayer.id) continue;
@@ -221,20 +229,23 @@ function handleSelectWallEdge(hexId, edgeIndex) {
   const activePlayer = getActivePlayer(state);
   if (!activePlayer) return;
 
-  const res = buildEdgeWall(state, activePlayer.id, hexId, edgeIndex);
+  const res = queueBuildEdgeWall(state, activePlayer.id, hexId, edgeIndex);
   if (!res.ok) {
-    setStatus(res.error || 'Could not build wall edge.', true);
+    setStatus(res.error || 'Could not queue wall edge.', true);
     renderPhaseBanner();
     return;
   }
 
   const tile = state.tiles[hexId];
   const dirName = AXIAL_DIRS[edgeIndex]?.name || String(edgeIndex);
-  setStatus(`Fortified ${dirName} edge of ${tile ? tile.label : hexId} (1🪨)`);
+  setStatus(`Queued Stone Wall (${dirName}) on ${tile ? tile.label : hexId} (1🪨 reserved)`);
 
+  const queuedWallsHere = (activePlayer.queuedOrders || []).filter(
+    (o) => o.type === 'wall' && o.hexId === hexId
+  ).length;
   if (
     !tile ||
-    getWallCount(tile.walls) >= 6 ||
+    getWallCount(tile.walls) + queuedWallsHere >= 6 ||
     !canAfford(activePlayer.resources, BUILD_COSTS.wallEdge)
   ) {
     ui.wallEditHexId = null;
@@ -278,6 +289,8 @@ function renderTopBar() {
     : hasScoutBird
     ? 'Click any hex to scout (1 Food adjacent On-Foot, or distance Food via Scout Bird)'
     : 'Click an adjacent hex to On-Foot Scout (1 Food). Unlock Scouting T1 for long-range Scout Birds.';
+
+  const { lockedCount, totalSurvivors } = getLockedInProgress(state);
 
   dom.topBar.innerHTML = `
     <div class="brand-block">
@@ -336,10 +349,11 @@ function renderTopBar() {
 
       <button
         type="button"
-        id="btn-end-turn"
+        id="btn-lock-in-year"
         class="btn btn-wax"
-        ${!isPlaying || isCurtained ? 'disabled' : ''}
-      >End Turn</button>
+        title="Lock in your queued Year ${state.year} orders. When all surviving Houses lock in, the Year resolves simultaneously."
+        ${!isPlaying || isCurtained || !activePlayer || activePlayer.lockedInYear ? 'disabled' : ''}
+      >Lock In Year ${state.year} (${lockedCount}/${totalSurvivors})</button>
 
       <button
         type="button"
@@ -411,11 +425,15 @@ function renderTopBar() {
     renderAll();
   });
 
-  dom.topBar.querySelector('#btn-end-turn')?.addEventListener('click', () => {
+  dom.topBar.querySelector('#btn-lock-in-year')?.addEventListener('click', () => {
     if (state.phase !== 'playing' || state.awaitingHandoff) return;
-    const res = endPlayerTurn(state);
+    const current = getActivePlayer(state);
+    if (!current) return;
+    const lockedYear = state.year;
+    const orderCount = (current.queuedOrders || []).length;
+    const res = lockInYearOrders(state, current.id);
     if (!res.ok) {
-      setStatus(res.error || 'Could not end turn.', true);
+      setStatus(res.error || 'Could not lock in Year orders.', true);
       renderPhaseBanner();
       return;
     }
@@ -423,8 +441,18 @@ function renderTopBar() {
     ui.hoveredHexId = null;
     clearBoardModes();
     ui.merchantOpen = false;
-    ui.activeModal = null;
-    clearStatus();
+    ui.activeModal = state.phase === 'gameover' ? 'victory' : null;
+    if (res.resolvedYear) {
+      if (state.phase === 'gameover') {
+        setStatus(`Year ${lockedYear} resolved — Last House Standing!`);
+      } else {
+        setStatus(`Year ${lockedYear} resolved simultaneously! Year ${state.year} begins.`);
+      }
+    } else {
+      setStatus(
+        `${current.name} locked in ${orderCount} order${orderCount === 1 ? '' : 's'} for Year ${lockedYear}.`
+      );
+    }
     renderAll();
   });
 
@@ -461,30 +489,32 @@ function renderPhaseBanner() {
         ? `Scout Mode (Bird): Click any hex to chart fresh ${state.year} Intel (1🌾 adjacent, or distance Food by Bird)`
         : `Scout Mode (On-Foot): Click an adjacent hex to chart fresh ${state.year} Intel (1🌾)`;
     } else if (ui.outpostMode) {
-      text = `Outpost Mode: Click a highlighted adjacent neutral hex to settle (1🌾 1🪵)`;
+      text = `Outpost Mode: Click a highlighted adjacent neutral hex to queue an Outpost (1🌾 1🪵)`;
     } else if (ui.wallEditHexId) {
       const label = state.tiles[ui.wallEditHexId]?.label || ui.wallEditHexId;
-      text = `Fortify Mode: Click a glowing hex edge on ${label} (or compass button) to build a Stone Wall (1🪨)`;
+      text = `Fortify Mode: Click a glowing hex edge on ${label} (or compass button) to queue a Stone Wall (1🪨)`;
     } else if (ui.actionMode === 'march' && ui.actionFromHexId) {
       const fromTile = state.tiles[ui.actionFromHexId];
       const label = fromTile?.label || ui.actionFromHexId;
       const hasCav = (fromTile?.units?.cavalry || 0) > 0;
       const hasSiege = (fromTile?.units?.siege || 0) > 0;
       if (hasCav && hasSiege) {
-        text = `March Mode from ${label}: Click a highlighted hex (🐎 Cavalry can raid 2 hexes · ⚙ Siege can smash Hard-Block Walls!)`;
+        text = `Queue March from ${label}: Click a highlighted hex (🐎 Cavalry can raid 2 hexes · ⚙ Siege can smash Hard-Block Walls!)`;
       } else if (hasSiege) {
-        text = `March Mode from ${label}: Click a highlighted hex (⚙ Siege Machine can smash through enemy Hard-Block Walls!)`;
+        text = `Queue March from ${label}: Click a highlighted hex (⚙ Siege Machine can smash through enemy Hard-Block Walls!)`;
       } else if (hasCav) {
-        text = `March Mode from ${label}: Click a highlighted hex (🐎 Cavalry can raid 2 hexes!)`;
+        text = `Queue March from ${label}: Click a highlighted hex (🐎 Cavalry can raid 2 hexes!)`;
       } else {
-        text = `March Mode from ${label}: Click a highlighted adjacent hex (🧱 enemy Walls hard-block without Siege)`;
+        text = `Queue March from ${label}: Click a highlighted adjacent hex (🧱 enemy Walls hard-block without Siege)`;
       }
     } else if (ui.actionMode === 'bombard' && ui.actionFromHexId) {
       const label = state.tiles[ui.actionFromHexId]?.label || ui.actionFromHexId;
-      text = `🏹 Bombard Mode from ${label}: Click a highlighted enemy hex to fire over walls`;
+      text = `🏹 Queue Bombard from ${label}: Click a highlighted enemy hex to fire over walls`;
     } else {
+      const queuedCount = (activePlayer.queuedOrders || []).length;
+      const queuedHint = queuedCount > 0 ? ` · 📜 ${queuedCount} queued` : '';
       const titheHint = activePlayer.tithePending ? ' · 👑 Capital Tithe available (+1)' : '';
-      text = `${activePlayer.name}'s Turn — Year ${state.year}${titheHint}`;
+      text = `${activePlayer.name} — Planning Year ${state.year}${queuedHint}${titheHint}`;
     }
   } else if (state.phase === 'gameover') {
     const winner = getPlayerById(state, state.winnerId);
@@ -508,8 +538,8 @@ function renderBoardLegend() {
     <span class="legend-item">🌾 Food</span>
     <span class="legend-item">🪵 Wood</span>
     <span class="legend-item">🪨 Stone</span>
-    <span class="legend-item">🏠 Outpost (+1)</span>
-    <span class="legend-item">🏰 City (+2)</span>
+    <span class="legend-item">🏠 Outpost (1 yield)</span>
+    <span class="legend-item">🏰 City (2 yield)</span>
     <span class="legend-item">🧱 Hard-Block Wall</span>
     <span class="legend-item">🛡/🏹/🐎/⚙ Units</span>
     <span class="legend-item" style="color:var(--relic-purple);font-weight:700;">🦅/🏗/⚔ Ruins</span>
@@ -611,9 +641,10 @@ function renderPlayersPanel() {
         .filter(Boolean)
         .join(' ');
 
+      const lockBadge = state.phase === 'playing' && !p.eliminated && p.lockedInYear ? ' · 🔒' : '';
       const statsText = p.eliminated
         ? 'Eliminated'
-        : `${territoryCount} hex · ✦ ${relicCount}`;
+        : `${territoryCount} hex · ✦ ${relicCount}${lockBadge}`;
 
       return `
         <div class="${classes}">
@@ -708,7 +739,83 @@ function buildMerchantWidgetHtml(activePlayer) {
   `;
 }
 
+function formatQueuedOrderLabel(order) {
+  if (!order) return '';
+  if (order.type === 'outpost') {
+    const label = state.tiles[order.hexId]?.label || order.hexId;
+    return `🏠 Outpost at ${label}`;
+  }
+  if (order.type === 'wall') {
+    const label = state.tiles[order.hexId]?.label || order.hexId;
+    const dirName = AXIAL_DIRS[order.edgeIndex]?.name || String(order.edgeIndex);
+    return `🧱 Wall ${dirName} on ${label}`;
+  }
+  if (order.type === 'march') {
+    const fromLabel = state.tiles[order.fromHexId]?.label || order.fromHexId;
+    const toLabel = state.tiles[order.toHexId]?.label || order.toHexId;
+    return `⚔ March ${fromLabel} → ${toLabel}`;
+  }
+  if (order.type === 'bombard') {
+    const fromLabel = state.tiles[order.fromHexId]?.label || order.fromHexId;
+    const toLabel = state.tiles[order.toHexId]?.label || order.toHexId;
+    return `🏹 Bombard ${fromLabel} → ${toLabel}`;
+  }
+  return order.type;
+}
+
+function buildQueuedOrdersHtml(activePlayer) {
+  if (state.phase !== 'playing' || !activePlayer) return '';
+  const orders = activePlayer.queuedOrders || [];
+  if (orders.length === 0) return '';
+
+  const rowsHtml = orders
+    .map((order) => {
+      const desc = formatQueuedOrderLabel(order);
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 5px;border-radius:4px;background:rgba(255,252,242,0.75);border:1px solid var(--parchment-edge);font-size:0.8rem;">
+          <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(desc)}</span>
+          <button
+            type="button"
+            class="btn btn-sm"
+            data-cancel-order="${escapeHtml(order.id)}"
+            title="Cancel order &amp; refund any reserved resources"
+            style="padding:1px 6px;font-size:0.7rem;line-height:1.2;"
+            ${activePlayer.lockedInYear ? 'disabled' : ''}
+          >✕</button>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <div style="background:linear-gradient(135deg, #f6eedc 0%, #ede1c4 100%);border:1.5px solid var(--gold-accent);border-radius:6px;padding:6px 8px;margin-bottom:8px;">
+      <div style="font-family:var(--font-display);font-size:0.73rem;font-weight:800;color:var(--wax-red);margin-bottom:5px;">
+        📜 Queued Year ${state.year} Orders (${orders.length})
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        ${rowsHtml}
+      </div>
+    </div>
+  `;
+}
+
 function bindInspectorWidgets(activePlayer) {
+  dom.inspectorPanel.querySelectorAll('[data-cancel-order]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!activePlayer) return;
+      const orderId = btn.getAttribute('data-cancel-order');
+      const res = cancelQueuedOrder(state, activePlayer.id, orderId);
+      if (!res.ok) {
+        setStatus(res.error || 'Could not cancel queued order.', true);
+      } else {
+        const desc = formatQueuedOrderLabel(res.order);
+        const refundNote = res.order?.cost ? ' (resources refunded)' : '';
+        setStatus(`Cancelled ${desc}${refundNote}`);
+      }
+      renderAll();
+    });
+  });
+
   dom.inspectorPanel.querySelector('#btn-dismiss-draft-note')?.addEventListener('click', () => {
     if (activePlayer) activePlayer.draftResultNote = null;
     renderInspectorPanel();
@@ -827,6 +934,7 @@ function renderInspectorPanel() {
   }
 
   const titheHtml = buildCapitalTitheHtml(activePlayer);
+  const queuedOrdersHtml = buildQueuedOrdersHtml(activePlayer);
   const merchantHtml = buildMerchantWidgetHtml(activePlayer);
 
   const draftNoticeHtml =
@@ -842,7 +950,7 @@ function renderInspectorPanel() {
       `
       : '';
 
-  const topWidgetsHtml = `${titheHtml}${draftNoticeHtml}${merchantHtml}`;
+  const topWidgetsHtml = `${titheHtml}${queuedOrdersHtml}${draftNoticeHtml}${merchantHtml}`;
 
   const tile = ui.selectedHexId ? state.tiles[ui.selectedHexId] : null;
   if (!tile || !activePlayer) {
@@ -975,13 +1083,18 @@ function renderInspectorPanel() {
         ? `
           <div style="margin-top:6px;padding:6px 7px;border-radius:5px;background:var(--parchment-bg);border:1px solid var(--gold-accent);">
             <div style="font-family:var(--font-display);font-size:0.7rem;color:var(--ink-mid);margin-bottom:5px;">
-              Click glowing SVG edge or pick compass side (1🪨):
+              Click glowing SVG edge or pick compass side to queue Wall (1🪨):
             </div>
             <div style="display:grid;grid-template-columns:repeat(6, 1fr);gap:4px;">
               ${AXIAL_DIRS.map((d, idx) => {
                 const built = Boolean(tile.walls?.[idx]);
-                const disabled = built || !canAfford(activePlayer.resources, BUILD_COSTS.wallEdge);
-                return `<button type="button" class="btn btn-sm${built ? '' : ' btn-gold'}" data-wall-edge="${idx}" style="padding:3px 2px;font-size:0.68rem;" ${disabled ? 'disabled' : ''}>${built ? '🧱' : d.name}</button>`;
+                const queued = (activePlayer.queuedOrders || []).some(
+                  (o) => o.type === 'wall' && o.hexId === tile.id && o.edgeIndex === idx
+                );
+                const disabled =
+                  built || queued || !canAfford(activePlayer.resources, BUILD_COSTS.wallEdge);
+                const label = built ? '🧱' : queued ? '📜' : d.name;
+                return `<button type="button" class="btn btn-sm${built || queued ? '' : ' btn-gold'}" data-wall-edge="${idx}" style="padding:3px 2px;font-size:0.68rem;" ${disabled ? 'disabled' : ''}>${label}</button>`;
               }).join('')}
             </div>
           </div>
@@ -1007,6 +1120,9 @@ function renderInspectorPanel() {
       hints.push('Build an Outpost adjacent to this hex to claim & harvest it.');
     }
 
+    const isOutpostQueuedHere = (activePlayer.queuedOrders || []).some(
+      (o) => o.type === 'outpost' && o.hexId === tile.id
+    );
     const actionsHtml = isPlaying
       ? isOwned
         ? `
@@ -1027,19 +1143,19 @@ function renderInspectorPanel() {
 
           <div class="inspector-actions">
             <button type="button" class="btn btn-sm btn-wax${isMarchingFromHere ? ' btn-active' : ''}" id="act-march" ${canMarch || isMarchingFromHere ? '' : 'disabled'}>
-              ${isMarchingFromHere ? 'Cancel March' : 'March Units'}
+              ${isMarchingFromHere ? 'Cancel March' : '⚔ Queue March'}
             </button>
             <button type="button" class="btn btn-sm btn-wax${isBombardingFromHere ? ' btn-active' : ''}" id="act-bombard" ${canBombard || isBombardingFromHere ? '' : 'disabled'} title="Archers fire over walls at adjacent enemy hexes">
-              ${isBombardingFromHere ? 'Cancel Volley' : '🏹 Bombard Over Walls'}
+              ${isBombardingFromHere ? 'Cancel Volley' : '🏹 Queue Bombard'}
             </button>
             ${
               canUpgradeCity
-                ? `<button type="button" class="btn btn-sm" id="act-city" ${canBuildCityNow ? '' : 'disabled'} title="${hasConst2 ? 'Upgrade to a City (+2 yield on roll)' : 'Unlock Cities (Construction T2)'}">🏰 Upgrade ${tile.isCapital ? 'Capital' : 'Outpost'} to City (2🪵 2🪨)${hasConst2 ? '' : ' 🔒'}</button>`
+                ? `<button type="button" class="btn btn-sm" id="act-city" ${canBuildCityNow ? '' : 'disabled'} title="${hasConst2 ? 'Upgrade to a City (2 yield on roll)' : 'Unlock Cities (Construction T2)'}">🏰 Upgrade ${tile.isCapital ? 'Capital' : 'Outpost'} to City (2🪵 2🪨)${hasConst2 ? '' : ' 🔒'}</button>`
                 : ''
             }
             ${
               wallCount < 6
-                ? `<button type="button" class="btn btn-sm${isWallEditingHere ? ' btn-gold btn-active' : ''}" id="act-wall-edge" ${canBuildWallNow || isWallEditingHere ? '' : 'disabled'} title="${hasConst1 ? 'Build a directional hard-block Stone Wall (1 Stone)' : 'Unlock Stone Walls (Construction T1)'}">${isWallEditingHere ? 'Done Walling' : `🧱 Build Wall Edge (1🪨)${hasConst1 ? '' : ' 🔒'}`}</button>`
+                ? `<button type="button" class="btn btn-sm${isWallEditingHere ? ' btn-gold btn-active' : ''}" id="act-wall-edge" ${canBuildWallNow || isWallEditingHere ? '' : 'disabled'} title="${hasConst1 ? 'Queue a directional hard-block Stone Wall (1 Stone)' : 'Unlock Stone Walls (Construction T1)'}">${isWallEditingHere ? 'Done Walling' : `🧱 Queue Wall Edge (1🪨)${hasConst1 ? '' : ' 🔒'}`}</button>`
                 : ''
             }
           </div>
@@ -1050,14 +1166,14 @@ function renderInspectorPanel() {
         ? `
           <div class="inspector-actions">
             <button type="button" class="btn btn-sm btn-wax${isMarchingFromHere ? ' btn-active' : ''}" id="act-march" ${canMarch || isMarchingFromHere ? '' : 'disabled'}>
-              ${isMarchingFromHere ? 'Cancel March' : 'March Units'}
+              ${isMarchingFromHere ? 'Cancel March' : '⚔ Queue March'}
             </button>
             <button type="button" class="btn btn-sm btn-wax${isBombardingFromHere ? ' btn-active' : ''}" id="act-bombard" ${canBombard || isBombardingFromHere ? '' : 'disabled'} title="Archers fire over walls at adjacent enemy hexes">
-              ${isBombardingFromHere ? 'Cancel Volley' : '🏹 Bombard Over Walls'}
+              ${isBombardingFromHere ? 'Cancel Volley' : '🏹 Queue Bombard'}
             </button>
             ${
               canBuildOutpostOnNeutral
-                ? `<button type="button" class="btn btn-sm btn-gold" id="act-build-outpost" ${canAffordOutpostHere ? '' : 'disabled'}>🏠 Build Outpost (1🌾 1🪵)</button>`
+                ? `<button type="button" class="btn btn-sm btn-gold" id="act-build-outpost" ${canAffordOutpostHere && !isOutpostQueuedHere ? '' : 'disabled'}>${isOutpostQueuedHere ? '📜 Outpost Queued' : '🏠 Queue Outpost (1🌾 1🪵)'}</button>`
                 : ''
             }
             ${liveSpyBtnHtml}
@@ -1068,7 +1184,7 @@ function renderInspectorPanel() {
           <div class="inspector-actions">
             ${
               canBuildOutpostOnNeutral
-                ? `<button type="button" class="btn btn-sm btn-wax" id="act-build-outpost" ${canAffordOutpostHere ? '' : 'disabled'}>🏠 Build Outpost (1🌾 1🪵)</button>`
+                ? `<button type="button" class="btn btn-sm btn-wax" id="act-build-outpost" ${canAffordOutpostHere && !isOutpostQueuedHere ? '' : 'disabled'}>${isOutpostQueuedHere ? '📜 Outpost Queued' : '🏠 Queue Outpost (1🌾 1🪵)'}</button>`
                 : ''
             }
             ${passiveScoutBtnHtml}
@@ -1185,12 +1301,12 @@ function renderInspectorPanel() {
     });
 
     dom.inspectorPanel.querySelector('#act-build-outpost')?.addEventListener('click', () => {
-      const res = buildOutpost(state, activePlayer.id, tile.id);
+      const res = queueBuildOutpost(state, activePlayer.id, tile.id);
       if (!res.ok) {
         setStatus(res.error, true);
       } else {
         ui.outpostMode = false;
-        setStatus(`Established Outpost at ${tile.label}!`);
+        setStatus(`Queued Outpost at ${tile.label} (1🌾 1🪵 reserved)`);
       }
       renderAll();
     });
@@ -1250,13 +1366,16 @@ function renderInspectorPanel() {
     (!tile.unitOwnerId || tile.unitOwnerId === activePlayer.id) &&
     isAdjacentToOwned(tile, activePlayer.id);
   const canAffordOutpost = canAfford(activePlayer.resources, BUILD_COSTS.outpost);
+  const isOutpostQueuedHere = (activePlayer.queuedOrders || []).some(
+    (o) => o.type === 'outpost' && o.hexId === tile.id
+  );
 
   const actionBtnsHtml = isPlaying
     ? `
       <div class="inspector-actions">
         ${
           canBuildOutpostHere
-            ? `<button type="button" class="btn btn-sm btn-wax" id="act-build-outpost" ${canAffordOutpost ? '' : 'disabled'}>🏠 Build Outpost (1🌾 1🪵)</button>`
+            ? `<button type="button" class="btn btn-sm btn-wax" id="act-build-outpost" ${canAffordOutpost && !isOutpostQueuedHere ? '' : 'disabled'}>${isOutpostQueuedHere ? '📜 Outpost Queued' : '🏠 Queue Outpost (1🌾 1🪵)'}</button>`
             : ''
         }
         ${scoutBtnHtml}
@@ -1314,12 +1433,12 @@ function renderInspectorPanel() {
   bindInspectorWidgets(activePlayer);
 
   dom.inspectorPanel.querySelector('#act-build-outpost')?.addEventListener('click', () => {
-    const res = buildOutpost(state, activePlayer.id, tile.id);
+    const res = queueBuildOutpost(state, activePlayer.id, tile.id);
     if (!res.ok) {
       setStatus(res.error, true);
     } else {
       ui.outpostMode = false;
-      setStatus(`Established Outpost at ${tile.label}!`);
+      setStatus(`Queued Outpost at ${tile.label} (1🌾 1🪵 reserved)`);
     }
     renderAll();
   });
@@ -1412,13 +1531,13 @@ function handleSelectHex(hexId) {
     if (ui.outpostMode) {
       const outpostTargets = getOutpostTargetIds();
       if (outpostTargets.includes(hexId)) {
-        const res = buildOutpost(state, activePlayer.id, hexId);
+        const res = queueBuildOutpost(state, activePlayer.id, hexId);
         ui.outpostMode = false;
         if (!res.ok) {
           setStatus(res.error, true);
         } else {
           ui.selectedHexId = hexId;
-          setStatus(`Established Outpost at ${state.tiles[hexId]?.label || hexId}!`);
+          setStatus(`Queued Outpost at ${state.tiles[hexId]?.label || hexId} (1🌾 1🪵 reserved)`);
         }
         renderAll();
         return;
@@ -1429,21 +1548,17 @@ function handleSelectHex(hexId) {
     if (ui.actionMode === 'march' && ui.actionFromHexId) {
       const { moveTargets } = getActiveActionTargets();
       if (moveTargets.includes(hexId)) {
-        const res = marchArmy(state, activePlayer.id, ui.actionFromHexId, hexId);
+        const fromHexId = ui.actionFromHexId;
+        const res = queueMarch(state, activePlayer.id, fromHexId, hexId);
         ui.actionMode = null;
         ui.actionFromHexId = null;
         if (!res.ok) {
           setStatus(res.error, true);
         } else {
-          ui.selectedHexId = hexId;
-          if (res.summary) {
-            setStatus(res.summary, res.outcome === 'defeat');
-          } else {
-            clearStatus();
-          }
-          if (state.phase === 'gameover') {
-            ui.activeModal = 'victory';
-          }
+          ui.selectedHexId = fromHexId;
+          const fromLabel = state.tiles[fromHexId]?.label || fromHexId;
+          const toLabel = state.tiles[hexId]?.label || hexId;
+          setStatus(`Queued March: ${fromLabel} → ${toLabel}`);
         }
         renderAll();
         return;
@@ -1455,14 +1570,17 @@ function handleSelectHex(hexId) {
     if (ui.actionMode === 'bombard' && ui.actionFromHexId) {
       const { bombardTargets } = getActiveActionTargets();
       if (bombardTargets.includes(hexId)) {
-        const res = bombardHex(state, activePlayer.id, ui.actionFromHexId, hexId);
+        const fromHexId = ui.actionFromHexId;
+        const res = queueBombard(state, activePlayer.id, fromHexId, hexId);
         ui.actionMode = null;
         ui.actionFromHexId = null;
         if (!res.ok) {
           setStatus(res.error, true);
         } else {
-          ui.selectedHexId = hexId;
-          setStatus(res.summary || 'Archer volley fired!', !res.hit);
+          ui.selectedHexId = fromHexId;
+          const fromLabel = state.tiles[fromHexId]?.label || fromHexId;
+          const toLabel = state.tiles[hexId]?.label || hexId;
+          setStatus(`Queued Bombard: ${fromLabel} → ${toLabel}`);
         }
         renderAll();
         return;
