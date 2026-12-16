@@ -1,0 +1,15 @@
+{
+  "name": "game-1459",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server/server.js",
+    "test:engine": "node tests/engine.test.js",
+    "test:protocol": "node tests/protocol.test.js",
+    "test:mp": "node tests/multiplayer.test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
