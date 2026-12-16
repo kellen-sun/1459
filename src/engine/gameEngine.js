@@ -1,4 +1,3 @@
-import { generateMap } from './mapGen.js';
 import {
   AXIAL_DIRS,
   getDirectionIndex,
@@ -14,54 +13,46 @@ import {
   canAfford,
   deductCost,
 } from './skillTree.js';
+import {
+  START_YEAR,
+  HOUSE_PRESETS,
+  UNIT_COSTS,
+  BUILD_COSTS,
+  VALID_RESOURCES,
+  refundCost,
+  getTotalUnits,
+  getWallCount,
+  emptyUnits,
+  roll2d6,
+  createIntelSnapshot,
+  createInitialState,
+  getActivePlayer,
+  getPlayerById,
+  addLog,
+  getOwnedTiles,
+  getMinDistanceToTerritory,
+  claimRelicIfPresent,
+} from './state.js';
 
-export const START_YEAR = 1459;
-
-export const HOUSE_PRESETS = [
-  { id: 'p1', name: 'House Crimson', color: '#a82c24' },
-  { id: 'p2', name: 'House Azure', color: '#27598f' },
-  { id: 'p3', name: 'House Emerald', color: '#2e7346' },
-  { id: 'p4', name: 'House Amber', color: '#b57b1b' },
-];
-
-export const UNIT_COSTS = {
-  infantry: { food: 2, wood: 0, stone: 0 },
-  archers: { food: 1, wood: 1, stone: 0 },
-  cavalry: { food: 2, wood: 1, stone: 0 },
-  siege: { food: 0, wood: 2, stone: 2 },
+export {
+  START_YEAR,
+  HOUSE_PRESETS,
+  UNIT_COSTS,
+  BUILD_COSTS,
+  getTotalUnits,
+  getWallCount,
+  roll2d6,
+  createIntelSnapshot,
+  createInitialState,
+  getActivePlayer,
+  getPlayerById,
+  addLog,
+  getOwnedTiles,
+  getMinDistanceToTerritory,
 };
-
-export const BUILD_COSTS = {
-  outpost: { food: 1, wood: 1, stone: 0 },
-  city: { food: 0, wood: 2, stone: 2 },
-  wallEdge: { food: 0, wood: 0, stone: 1 },
-};
-
-const VALID_RESOURCES = ['food', 'wood', 'stone'];
 
 let nextTradeId = 1;
 let nextOrderId = 1;
-
-function refundCost(resources, cost) {
-  if (!resources || !cost) return;
-  resources.food += cost.food || 0;
-  resources.wood += cost.wood || 0;
-  resources.stone += cost.stone || 0;
-}
-
-export function getTotalUnits(units) {
-  if (!units) return 0;
-  return (units.infantry || 0) + (units.archers || 0) + (units.cavalry || 0) + (units.siege || 0);
-}
-
-export function getWallCount(walls) {
-  if (!Array.isArray(walls)) return 0;
-  return walls.filter(Boolean).length;
-}
-
-function emptyUnits() {
-  return { infantry: 0, archers: 0, cavalry: 0, siege: 0 };
-}
 
 function applyUnitLosses(units, count, order = ['infantry', 'cavalry', 'archers', 'siege']) {
   let remaining = Math.max(0, count);
@@ -91,97 +82,6 @@ function cloneIntelCard(card) {
         }
       : emptyUnits(),
   };
-}
-
-export function roll2d6() {
-  const d1 = Math.floor(Math.random() * 6) + 1;
-  const d2 = Math.floor(Math.random() * 6) + 1;
-  return { d1, d2, sum: d1 + d2 };
-}
-
-export function createIntelSnapshot(tile, year) {
-  return {
-    hexId: tile.id,
-    label: tile.label,
-    observedYear: year,
-    resource: tile.resource,
-    diceNumber: tile.diceNumber,
-    relic: tile.relic ? { ...tile.relic } : null,
-    ownerId: tile.ownerId,
-    building: tile.building,
-    isCapital: Boolean(tile.isCapital),
-    unitOwnerId: tile.unitOwnerId || null,
-    walls: Array.isArray(tile.walls) ? [...tile.walls] : [false, false, false, false, false, false],
-    units: tile.units
-      ? {
-          infantry: tile.units.infantry || 0,
-          archers: tile.units.archers || 0,
-          cavalry: tile.units.cavalry || 0,
-          siege: tile.units.siege || 0,
-        }
-      : emptyUnits(),
-  };
-}
-
-export function createInitialState(playerCount = 4) {
-  const count = Math.max(2, Math.min(4, playerCount));
-  const tiles = generateMap();
-  const players = HOUSE_PRESETS.slice(0, count).map((preset) => ({
-    ...preset,
-    eliminated: false,
-    capitalHexId: null,
-    liveSpyHexId: null,
-    tithePending: true,
-    resources: { food: 0, wood: 0, stone: 0 },
-    skills: {
-      scouting: 0,
-      construction: 0,
-      warfare: 0,
-    },
-    relicsClaimed: [],
-    draftScoutedIds: [],
-    draftRankedIds: [],
-    draftResultNote: null,
-    queuedOrders: [],
-    lockedInYear: false,
-    intelCards: {}, // hexId -> IntelCard (static snapshot)
-  }));
-
-  return {
-    year: START_YEAR,
-    phase: 'draft_scout', // 'draft_scout' | 'draft_rank' | 'playing' | 'gameover'
-    players,
-    activePlayerIndex: 0,
-    awaitingHandoff: false, // First player starts immediately; switches on turn change
-    privacyCurtainEnabled: true,
-    tiles,
-    lastRoll: null,
-    pendingTrades: [], // { id, fromPlayerId, toPlayerId, offerIntelIds, offerResources, requestIntelIds, requestResources, createdYear }
-    winnerId: null,
-    log: [
-      {
-        year: START_YEAR,
-        text: `Anno Domini ${START_YEAR}. Draft Phase: scout 5 hexes and rank your top 3 Capital picks.`,
-      },
-    ],
-  };
-}
-
-export function getActivePlayer(state) {
-  return state.players[state.activePlayerIndex];
-}
-
-export function getPlayerById(state, playerId) {
-  return state.players.find((p) => p.id === playerId) || null;
-}
-
-export function addLog(state, text) {
-  state.log.unshift({ year: state.year, text });
-  if (state.log.length > 80) state.log.pop();
-}
-
-export function getOwnedTiles(state, playerId) {
-  return Object.values(state.tiles).filter((t) => t.ownerId === playerId);
 }
 
 /**
@@ -253,24 +153,6 @@ export function setLiveSpy(state, playerId, hexId) {
   player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
   addLog(state, `${player.name} placed a Live Spy.`);
   return { ok: true, hexId, label: tile.label };
-}
-
-/**
- * Minimum hex distance from any hex owned OR unit-occupied by playerId to targetHexId.
- */
-export function getMinDistanceToTerritory(state, playerId, targetHexId) {
-  const target = state.tiles[targetHexId];
-  if (!target) return 99;
-  const presence = Object.values(state.tiles).filter(
-    (t) => t.ownerId === playerId || t.unitOwnerId === playerId
-  );
-  if (presence.length === 0) return 1;
-  let best = 99;
-  for (const t of presence) {
-    const d = hexDistance(t, target);
-    if (d < best) best = d;
-  }
-  return best;
 }
 
 /**
@@ -491,7 +373,7 @@ export function resolveSimultaneousCapitals(state) {
     tile.units = { infantry: 0, archers: 0, cavalry: 0, siege: 0 };
     player.capitalHexId = pick.hexId;
     player.intelCards[pick.hexId] = createIntelSnapshot(tile, state.year);
-    claimRelicIfPresent(state, player, tile);
+    claimRelicIfPresent(state, player, tile, refreshPassiveVisionIntel);
 
     if (pick.rankIdx === 0) {
       player.draftResultNote = `Your 1st choice (${tile.label}) was uncontested — your Capital stands there!`;
@@ -661,28 +543,6 @@ export function unlockSkillTier(state, playerId, branchId) {
 }
 
 /**
- * Claim a Relic on a tile if unclaimed, immediately unlocking its entire Skill Tree branch.
- */
-function claimRelicIfPresent(state, player, tile) {
-  if (tile.relic && !tile.relic.claimed) {
-    tile.relic.claimed = true;
-    const branchId = tile.relic.branchId;
-    const branch = SKILL_BRANCHES[branchId];
-    if (branch) {
-      player.skills[branchId] = branch.tiers.length; // Full branch unlocked for free!
-      player.relicsClaimed.push(tile.relic.name);
-      if (branchId === 'construction') {
-        refreshPassiveVisionIntel(state);
-      }
-      addLog(
-        state,
-        `✦ ${player.name} claimed the ${tile.relic.name} at ${tile.label}, mastering the entire ${branch.name} tree!`
-      );
-    }
-  }
-}
-
-/**
  * Build an Outpost on an adjacent neutral hex that the player holds an Intel Card for (1 Food, 1 Wood).
  */
 export function buildOutpost(state, playerId, hexId) {
@@ -713,7 +573,7 @@ export function buildOutpost(state, playerId, hexId) {
   deductCost(player.resources, BUILD_COSTS.outpost);
   tile.ownerId = playerId;
   tile.building = 'outpost';
-  claimRelicIfPresent(state, player, tile);
+  claimRelicIfPresent(state, player, tile, refreshPassiveVisionIntel);
   player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
   if (hasSkill(player, 'construction', 3)) {
     refreshPassiveVisionIntel(state);
@@ -1083,7 +943,7 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
       from.movedThisYear = true;
     }
     to.movedThisYear = true;
-    claimRelicIfPresent(state, player, to);
+    claimRelicIfPresent(state, player, to, refreshPassiveVisionIntel);
     player.intelCards[toHexId] = createIntelSnapshot(to, state.year);
     player.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
     if (hasSkill(player, 'construction', 3)) {
@@ -1172,7 +1032,7 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
       to.isCapital = false;
     }
 
-    claimRelicIfPresent(state, player, to);
+    claimRelicIfPresent(state, player, to, refreshPassiveVisionIntel);
     player.intelCards[toHexId] = createIntelSnapshot(to, state.year);
     player.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
     if (hasSkill(player, 'construction', 3)) {
@@ -1735,7 +1595,7 @@ export function resolveSimultaneousYear(state) {
       if (!tile.ownerId && (!tile.unitOwnerId || tile.unitOwnerId === player.id)) {
         tile.ownerId = player.id;
         tile.building = 'outpost';
-        claimRelicIfPresent(state, player, tile);
+        claimRelicIfPresent(state, player, tile, refreshPassiveVisionIntel);
         player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
         if (hasSkill(player, 'construction', 3)) {
           refreshPassiveVisionIntel(state);
@@ -1964,7 +1824,7 @@ export function resolveSimultaneousYear(state) {
           loser.from.isCapital = false;
         }
 
-        claimRelicIfPresent(state, winner.player, loser.from);
+        claimRelicIfPresent(state, winner.player, loser.from, refreshPassiveVisionIntel);
         if (hasSkill(winner.player, 'construction', 3)) {
           refreshPassiveVisionIntel(state);
         }
