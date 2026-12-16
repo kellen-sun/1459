@@ -2185,3 +2185,22 @@ export function lockInYearOrders(state, playerId) {
   state.awaitingHandoff = Boolean(state.privacyCurtainEnabled);
   return { ok: true, resolvedYear: false };
 }
+
+/**
+ * Undo a player's WEGO Year lock-in before the final surviving House locks in.
+ */
+export function unlockYearOrders(state, playerId) {
+  if (state.phase !== 'playing') {
+    return { ok: false, error: 'Game is not in active play.' };
+  }
+  const player = getPlayerById(state, playerId);
+  if (!player || player.eliminated) {
+    return { ok: false, error: 'Invalid player.' };
+  }
+  if (!player.lockedInYear) {
+    return { ok: false, error: 'Orders are not locked in for this year.' };
+  }
+
+  player.lockedInYear = false;
+  return { ok: true };
+}

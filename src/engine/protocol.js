@@ -28,6 +28,7 @@ import {
   startYearRollAndHarvest,
   toggleCapitalRank,
   unlockSkillTier,
+  unlockYearOrders,
 } from './gameEngine.js';
 
 function cloneUnits(units) {
@@ -406,6 +407,9 @@ export function applyAction(state, playerId, action) {
   // Playing-phase actions
   if (state.phase !== 'playing') {
     return { ok: false, error: 'Game is not in active play.' };
+  }
+  if (action.type === 'UNLOCK_YEAR') {
+    return unlockYearOrders(state, playerId);
   }
   if (player.lockedInYear) {
     return { ok: false, error: 'Orders are already locked in for this year.' };
