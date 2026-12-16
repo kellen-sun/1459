@@ -9,30 +9,14 @@ import {
   getTotalUnits,
   getWallCount,
   hasLiveVision,
-  setLiveSpy,
   canScoutHex,
-  draftScoutHex,
-  toggleCapitalRank,
-  confirmCapitalRanks,
-  claimCapitalTithe,
-  merchantExchange,
-  scoutHex,
-  unlockSkillTier,
-  buildCity,
-  recruitUnit,
   getValidMarchTargets,
-  proposeTrade,
-  respondToTrade,
-  queueBuildEdgeWall,
-  queueBuildOutpost,
-  queueBombard,
-  queueMarch,
-  cancelQueuedOrder,
-  lockInYearOrders,
   getLockedInProgress,
 } from './engine/gameEngine.js';
 import { AXIAL_DIRS, getNeighborIds } from './engine/hex.js';
 import { hasSkill, canAfford } from './engine/skillTree.js';
+import { applyAction } from './engine/protocol.js';
+import { createOnlineClient } from './net/client.js';
 import { renderHexBoard } from './ui/hexBoard.js';
 import { renderBottomHand } from './ui/bottomHand.js';
 import { renderTradeModal } from './ui/tradeModal.js';
@@ -64,6 +48,12 @@ const dom = {
 let state = createInitialState(4);
 let statusTimer = null;
 
+let mode = 'local'; // 'local' | 'online'
+let onlineClient = null;
+let onlineStatus = 'disconnected'; // 'disconnected' | 'connecting' | 'connected'
+let roomInfo = null; // { roomCode, hostPlayerId, yourPlayerId, started, maxPlayers, seats }
+let yourPlayerId = null;
+
 const ui = {
   selectedHexId: null,
   hoveredHexId: null,
@@ -81,7 +71,79 @@ const ui = {
   hasStartedMatch: false,
   lobbyPlayerCount: 4,
   lobbyPrivacyCurtain: true,
+  lobbyTab: 'local', // 'local' | 'online'
+  lobbyPlayerName: 'Cartographer',
+  lobbyJoinCode: '',
+  lobbyError: '',
+  lobbyOnlineMaxPlayers: 4,
+  copiedRoomCode: false,
 };
+
+function getOnlineClient() {
+  if (!onlineClient) {
+    onlineClient = createOnlineClient({
+      onRoomUpdate(msg) {
+        roomInfo = msg;
+        yourPlayerId = msg.yourPlayerId ?? yourPlayerId;
+        mode = 'online';
+        ui.lobbyError = '';
+        if (msg.started && ui.activeModal === 'lobby') {
+          ui.activeModal = null;
+        }
+        renderTopBar();
+        renderModal();
+      },
+      onStateUpdate(view) {
+        const prevPhase = state?.phase;
+        mode = 'online';
+        if (view?.viewerPlayerId) {
+          yourPlayerId = view.viewerPlayerId;
+        }
+        state = view;
+        ui.hasStartedMatch = true;
+        if (ui.activeModal === 'lobby' && (!roomInfo || roomInfo.started)) {
+          ui.activeModal = null;
+        }
+        if (state.phase === 'gameover' && prevPhase !== 'gameover') {
+          ui.activeModal = 'victory';
+        }
+        renderAll();
+      },
+      onError(errorText) {
+        const message = errorText || 'Online server error.';
+        if (ui.activeModal === 'lobby') {
+          ui.lobbyError = message;
+          renderLobbyModal();
+        } else {
+          setStatus(message, true);
+          renderPhaseBanner();
+        }
+      },
+      onStatus(nextStatus) {
+        onlineStatus = nextStatus;
+        if (mode === 'online') {
+          renderTopBar();
+        }
+      },
+    });
+  }
+  return onlineClient;
+}
+
+function handleLeaveOnlineRoom() {
+  if (onlineClient) {
+    onlineClient.disconnect();
+  }
+  mode = 'local';
+  roomInfo = null;
+  yourPlayerId = null;
+  onlineStatus = 'disconnected';
+  ui.lobbyError = '';
+  ui.copiedRoomCode = false;
+  ui.activeModal = 'lobby';
+  renderTopBar();
+  renderModal();
+}
 
 // ---------------- Helpers ----------------
 function escapeHtml(text) {
@@ -122,6 +184,41 @@ function clearBoardModes() {
   ui.wallEditHexId = null;
 }
 
+function getViewerPlayer(currentState = state) {
+  if (!currentState) return null;
+  if (mode === 'online') {
+    const id = yourPlayerId || currentState.viewerPlayerId;
+    return id ? getPlayerById(currentState, id) : null;
+  }
+  return getActivePlayer(currentState);
+}
+
+function getViewerDraftStep(viewer = getViewerPlayer(state)) {
+  if (!viewer || (state.phase !== 'draft_scout' && state.phase !== 'draft_rank')) {
+    return 'none';
+  }
+  if (mode === 'online' || state.onlineSimultaneousDraft) {
+    if (viewer.draftConfirmed) return 'waiting';
+    if ((viewer.draftScoutedIds?.length || 0) < 5) return 'scout';
+    return 'rank';
+  }
+  return state.phase === 'draft_scout' ? 'scout' : 'rank';
+}
+
+function dispatchGameAction(action) {
+  if (mode === 'online') {
+    const sent = getOnlineClient().sendAction(action);
+    return sent
+      ? { ok: true, pending: true }
+      : { ok: false, error: 'Not connected to online server.' };
+  }
+  const viewer = getViewerPlayer(state);
+  if (!viewer) {
+    return { ok: false, error: 'No active House.' };
+  }
+  return applyAction(state, viewer.id, action);
+}
+
 function isAdjacentToOwned(tile, playerId) {
   if (!tile || !playerId) return false;
   return getNeighborIds(tile.q, tile.r, state.tiles).some(
@@ -131,20 +228,20 @@ function isAdjacentToOwned(tile, playerId) {
 
 function getOutpostTargetIds() {
   if (state.phase !== 'playing') return [];
-  const activePlayer = getActivePlayer(state);
-  if (!activePlayer) return [];
+  const viewer = getViewerPlayer(state);
+  if (!viewer || viewer.lockedInYear) return [];
   const queuedOutpostHexes = new Set(
-    (activePlayer.queuedOrders || [])
+    (viewer.queuedOrders || [])
       .filter((o) => o.type === 'outpost')
       .map((o) => o.hexId)
   );
   const targets = [];
-  for (const hexId of Object.keys(activePlayer.intelCards || {})) {
+  for (const hexId of Object.keys(viewer.intelCards || {})) {
     if (queuedOutpostHexes.has(hexId)) continue;
     const tile = state.tiles[hexId];
     if (!tile || tile.ownerId) continue;
-    if (tile.unitOwnerId && tile.unitOwnerId !== activePlayer.id) continue;
-    if (isAdjacentToOwned(tile, activePlayer.id)) {
+    if (tile.unitOwnerId && tile.unitOwnerId !== viewer.id) continue;
+    if (isAdjacentToOwned(tile, viewer.id)) {
       targets.push(hexId);
     }
   }
@@ -155,9 +252,9 @@ function getActiveActionTargets() {
   if (state.phase !== 'playing' || !ui.actionMode || !ui.actionFromHexId) {
     return { moveTargets: [], bombardTargets: [] };
   }
-  const activePlayer = getActivePlayer(state);
-  if (!activePlayer) return { moveTargets: [], bombardTargets: [] };
-  return getValidMarchTargets(state, activePlayer.id, ui.actionFromHexId);
+  const viewer = getViewerPlayer(state);
+  if (!viewer || viewer.lockedInYear) return { moveTargets: [], bombardTargets: [] };
+  return getValidMarchTargets(state, viewer.id, ui.actionFromHexId);
 }
 
 function formatResourceSummary(resource) {
@@ -195,6 +292,15 @@ function formatUnitsSummary(units) {
 }
 
 function startNewMatch(playerCount, privacyCurtainEnabled) {
+  if (mode === 'online' || roomInfo) {
+    if (onlineClient) {
+      onlineClient.disconnect();
+    }
+    mode = 'local';
+    roomInfo = null;
+    yourPlayerId = null;
+    onlineStatus = 'disconnected';
+  }
   state = createInitialState(playerCount);
   state.privacyCurtainEnabled = Boolean(privacyCurtainEnabled);
   state.awaitingHandoff = false;
@@ -206,12 +312,13 @@ function startNewMatch(playerCount, privacyCurtainEnabled) {
   ui.merchantOpen = false;
   ui.activeModal = null;
   ui.hasStartedMatch = true;
+  ui.lobbyError = '';
   clearStatus();
   renderAll();
 }
 
 function handleConfirmCapitalRanks() {
-  const res = confirmCapitalRanks(state);
+  const res = dispatchGameAction({ type: 'CONFIRM_CAPITAL_RANKS' });
   if (!res.ok) {
     setStatus(res.error || 'Could not confirm Capital ranks.', true);
     renderPhaseBanner();
@@ -221,15 +328,17 @@ function handleConfirmCapitalRanks() {
   ui.hoveredHexId = null;
   clearBoardModes();
   clearStatus();
-  renderAll();
+  if (!res.pending) {
+    renderAll();
+  }
 }
 
 function handleSelectWallEdge(hexId, edgeIndex) {
   if (state.phase !== 'playing' || state.awaitingHandoff) return;
-  const activePlayer = getActivePlayer(state);
-  if (!activePlayer) return;
+  const viewer = getViewerPlayer(state);
+  if (!viewer || viewer.lockedInYear) return;
 
-  const res = queueBuildEdgeWall(state, activePlayer.id, hexId, edgeIndex);
+  const res = dispatchGameAction({ type: 'QUEUE_WALL', hexId, edgeIndex });
   if (!res.ok) {
     setStatus(res.error || 'Could not queue wall edge.', true);
     renderPhaseBanner();
@@ -240,17 +349,21 @@ function handleSelectWallEdge(hexId, edgeIndex) {
   const dirName = AXIAL_DIRS[edgeIndex]?.name || String(edgeIndex);
   setStatus(`Queued Stone Wall (${dirName}) on ${tile ? tile.label : hexId} (1🪨 reserved)`);
 
-  const queuedWallsHere = (activePlayer.queuedOrders || []).filter(
-    (o) => o.type === 'wall' && o.hexId === hexId
-  ).length;
-  if (
-    !tile ||
-    getWallCount(tile.walls) + queuedWallsHere >= 6 ||
-    !canAfford(activePlayer.resources, BUILD_COSTS.wallEdge)
-  ) {
-    ui.wallEditHexId = null;
+  if (!res.pending) {
+    const queuedWallsHere = (viewer.queuedOrders || []).filter(
+      (o) => o.type === 'wall' && o.hexId === hexId
+    ).length;
+    if (
+      !tile ||
+      getWallCount(tile.walls) + queuedWallsHere >= 6 ||
+      !canAfford(viewer.resources, BUILD_COSTS.wallEdge)
+    ) {
+      ui.wallEditHexId = null;
+    }
+    renderAll();
+  } else {
+    renderPhaseBanner();
   }
-  renderAll();
 }
 
 // ---------------- Top Bar ----------------
@@ -301,13 +414,15 @@ function renderDieSvg(value) {
 }
 
 function renderTopBar() {
-  const activePlayer = getActivePlayer(state);
-  const isPlaying = state.phase === 'playing';
-  const isCurtained = Boolean(state.awaitingHandoff && ui.activeModal !== 'lobby');
+  const viewer = getViewerPlayer(state);
+  const isOnline = mode === 'online';
+  const isPlaying = state.phase === 'playing' && !activePlayer.lockedInYear;
+  const isCurtained = Boolean(!isOnline && state.awaitingHandoff && ui.activeModal !== 'lobby');
+  const isLockedIn = Boolean(viewer && viewer.lockedInYear);
 
   const incomingTradeCount =
-    !isCurtained && activePlayer
-      ? (state.pendingTrades || []).filter((t) => t.toPlayerId === activePlayer.id).length
+    !isCurtained && viewer
+      ? (state.pendingTrades || []).filter((t) => t.toPlayerId === viewer.id).length
       : 0;
 
   const diceHtml = state.lastRoll
@@ -325,10 +440,42 @@ function renderTopBar() {
 
   const { lockedCount, totalSurvivors } = getLockedInProgress(state);
 
+  const roomBadgeHtml =
+    isOnline && roomInfo?.roomCode
+      ? `
+        <button
+          type="button"
+          id="btn-online-room-badge"
+          class="online-room-badge${onlineStatus === 'disconnected' ? ' is-disconnected' : ''}"
+          title="Online Room ${escapeHtml(roomInfo.roomCode)} (${escapeHtml(onlineStatus)}) — Click to view room"
+        >
+          <span class="room-badge-dot"></span>
+          <span>🌐 Room ${escapeHtml(roomInfo.roomCode)}</span>
+        </button>
+      `
+      : '';
+
+  const curtainBtnHtml = isOnline
+    ? ''
+    : `
+      <button
+        type="button"
+        id="btn-toggle-curtain"
+        class="btn btn-dark btn-sm"
+        title="Toggle the hotseat privacy screen between players when locking in turns"
+      >Pass-Screen: ${state.privacyCurtainEnabled ? 'On' : 'Off'}</button>
+    `;
+
+  const lockInLabel =
+    isOnline && isLockedIn
+      ? `✓ Locked In (${lockedCount}/${totalSurvivors}) — Waiting...`
+      : `Lock In Year ${state.year} (${lockedCount}/${totalSurvivors})`;
+
   dom.topBar.innerHTML = `
     <div class="brand-block">
       <span class="brand-title">1459</span>
       <span class="year-badge">Year ${state.year}</span>
+      ${roomBadgeHtml}
     </div>
 
     <div class="dice-display" title="Annual 2d6 Harvest Roll">
@@ -341,7 +488,7 @@ function renderTopBar() {
         id="btn-scout-bird"
         class="btn btn-dark${ui.scoutMode ? ' btn-active' : ''}"
         title="Scout an adjacent hex (1 Food), or any hex once Scout Bird is unlocked"
-        ${!isPlaying || isCurtained ? 'disabled' : ''}
+        ${!isPlaying || isCurtained || isLockedIn ? 'disabled' : ''}
       >Scout</button>
 
       <button
@@ -349,7 +496,7 @@ function renderTopBar() {
         id="btn-outpost-mode"
         class="btn btn-dark${ui.outpostMode ? ' btn-active' : ''}"
         title="Highlight adjacent revealed neutral hexes to queue an Outpost (1 Food, 1 Wood)"
-        ${!isPlaying || isCurtained ? 'disabled' : ''}
+        ${!isPlaying || isCurtained || isLockedIn ? 'disabled' : ''}
       >Build Outpost</button>
 
       <button
@@ -375,31 +522,33 @@ function renderTopBar() {
         title="Switch between angled 2.5D perspective and flat 2D map"
       >${ui.angledView ? 'Tilt: 2.5D' : 'Flat: 2D'}</button>
 
-      <button
-        type="button"
-        id="btn-toggle-curtain"
-        class="btn btn-dark btn-sm"
-        title="Toggle the hotseat privacy screen between players when locking in turns"
-      >Pass-Screen: ${state.privacyCurtainEnabled ? 'On' : 'Off'}</button>
+      ${curtainBtnHtml}
 
       <button
         type="button"
         id="btn-lock-in-year"
         class="btn btn-wax"
         title="Lock in your queued Year ${state.year} orders. When all surviving Houses lock in, the Year resolves simultaneously."
-        ${!isPlaying || isCurtained || !activePlayer || activePlayer.lockedInYear ? 'disabled' : ''}
-      >Lock In Year ${state.year} (${lockedCount}/${totalSurvivors})</button>
+        ${!isPlaying || isCurtained || !viewer || isLockedIn ? 'disabled' : ''}
+      >${escapeHtml(lockInLabel)}</button>
 
       <button
         type="button"
         id="btn-new-match"
         class="btn btn-sm"
-      >New Match</button>
+      >${isOnline ? 'Room' : 'New Match'}</button>
     </div>
   `;
 
+  dom.topBar.querySelector('#btn-online-room-badge')?.addEventListener('click', () => {
+    ui.lobbyTab = 'online';
+    ui.lobbyError = '';
+    ui.activeModal = 'lobby';
+    renderModal();
+  });
+
   dom.topBar.querySelector('#btn-scout-bird')?.addEventListener('click', () => {
-    if (state.phase !== 'playing' || state.awaitingHandoff) return;
+    if (state.phase !== 'playing' || isCurtained || isLockedIn) return;
     const next = !ui.scoutMode;
     clearBoardModes();
     ui.scoutMode = next;
@@ -411,7 +560,7 @@ function renderTopBar() {
   });
 
   dom.topBar.querySelector('#btn-outpost-mode')?.addEventListener('click', () => {
-    if (state.phase !== 'playing' || state.awaitingHandoff) return;
+    if (state.phase !== 'playing' || isCurtained || isLockedIn) return;
     const next = !ui.outpostMode;
     clearBoardModes();
     ui.outpostMode = next;
@@ -427,7 +576,7 @@ function renderTopBar() {
   });
 
   dom.topBar.querySelector('#btn-trade-ledger')?.addEventListener('click', () => {
-    if (state.awaitingHandoff || state.phase === 'gameover') return;
+    if (isCurtained || state.phase === 'gameover') return;
     clearBoardModes();
     ui.activeModal = ui.activeModal === 'trade' ? null : 'trade';
     renderTopBar();
@@ -437,7 +586,7 @@ function renderTopBar() {
   });
 
   dom.topBar.querySelector('#btn-skill-tree')?.addEventListener('click', () => {
-    if (state.awaitingHandoff) return;
+    if (isCurtained) return;
     clearBoardModes();
     ui.activeModal = ui.activeModal === 'skill' ? null : 'skill';
     renderTopBar();
@@ -461,12 +610,12 @@ function renderTopBar() {
   });
 
   dom.topBar.querySelector('#btn-lock-in-year')?.addEventListener('click', () => {
-    if (state.phase !== 'playing' || state.awaitingHandoff) return;
-    const current = getActivePlayer(state);
-    if (!current) return;
+    if (state.phase !== 'playing' || isCurtained) return;
+    const current = getViewerPlayer(state);
+    if (!current || current.lockedInYear) return;
     const lockedYear = state.year;
     const orderCount = (current.queuedOrders || []).length;
-    const res = lockInYearOrders(state, current.id);
+    const res = dispatchGameAction({ type: 'LOCK_IN_YEAR' });
     if (!res.ok) {
       setStatus(res.error || 'Could not lock in Year orders.', true);
       renderPhaseBanner();
@@ -476,6 +625,13 @@ function renderTopBar() {
     ui.hoveredHexId = null;
     clearBoardModes();
     ui.merchantOpen = false;
+    if (res.pending) {
+      setStatus(
+        `Locking in ${orderCount} order${orderCount === 1 ? '' : 's'} for Year ${lockedYear}...`
+      );
+      renderPhaseBanner();
+      return;
+    }
     ui.activeModal = state.phase === 'gameover' ? 'victory' : null;
     if (res.resolvedYear) {
       if (state.phase === 'gameover') {
@@ -494,6 +650,8 @@ function renderTopBar() {
   dom.topBar.querySelector('#btn-new-match')?.addEventListener('click', () => {
     ui.lobbyPlayerCount = state.players.length;
     ui.lobbyPrivacyCurtain = state.privacyCurtainEnabled;
+    ui.lobbyTab = mode === 'online' ? 'online' : 'local';
+    ui.lobbyError = '';
     ui.activeModal = 'lobby';
     renderModal();
   });
@@ -501,23 +659,33 @@ function renderTopBar() {
 
 // ---------------- Phase Banner ----------------
 function renderPhaseBanner() {
-  const activePlayer = getActivePlayer(state);
+  const viewer = getViewerPlayer(state);
+  const isOnline = mode === 'online';
+  const isCurtained = Boolean(!isOnline && state.awaitingHandoff && ui.activeModal !== 'lobby');
+  const draftStep = getViewerDraftStep(viewer);
   let text = '';
 
   let actionBtnHtml = '';
-  if (state.awaitingHandoff && ui.activeModal !== 'lobby') {
-    text = `Map Sealed — Pass to ${activePlayer ? activePlayer.name : 'Next House'}`;
-  } else if (state.phase === 'draft_scout' && activePlayer) {
-    const remaining = Math.max(0, 5 - activePlayer.draftScoutedIds.length);
-    text = `${activePlayer.name} — Turn 0 Draft: Scout ${remaining} more hex${remaining === 1 ? '' : 'es'} on the map`;
-  } else if (state.phase === 'draft_rank' && activePlayer) {
-    const ranked = activePlayer.draftRankedIds || [];
-    text = `${activePlayer.name} — Rank your top 3 Capital choices (${ranked.length}/3)`;
+  if (isCurtained) {
+    text = `Map Sealed — Pass to ${viewer ? viewer.name : 'Next House'}`;
+  } else if (draftStep === 'waiting' && viewer) {
+    const confirmedCount = state.players.filter((p) => !p.eliminated && p.draftConfirmed).length;
+    const totalSurvivors = state.players.filter((p) => !p.eliminated).length;
+    text = `✓ Your 3 Capital ranks are locked in — waiting for other Houses... (${confirmedCount}/${totalSurvivors})`;
+  } else if (draftStep === 'scout' && viewer) {
+    const remaining = Math.max(0, 5 - (viewer.draftScoutedIds?.length || 0));
+    text = `${viewer.name} — Turn 0 Draft: Scout ${remaining} more hex${remaining === 1 ? '' : 'es'} on the map`;
+  } else if (draftStep === 'rank' && viewer) {
+    const ranked = viewer.draftRankedIds || [];
+    text = `${viewer.name} — Rank your top 3 Capital choices (${ranked.length}/3)`;
     actionBtnHtml = `<button type="button" id="btn-banner-confirm-ranks" class="btn btn-wax btn-sm" style="margin-left:10px;" ${ranked.length === 3 ? '' : 'disabled'}>Lock In 3 Ranks</button>`;
-  } else if (state.phase === 'playing' && activePlayer) {
-    if (ui.scoutMode) {
-      const hasBird = hasSkill(activePlayer, 'scouting', 1);
-      const hasWideSweep = hasSkill(activePlayer, 'scouting', 2);
+  } else if (state.phase === 'playing' && viewer) {
+    if (isOnline && viewer.lockedInYear) {
+      const { lockedCount, totalSurvivors } = getLockedInProgress(state);
+      text = `✓ Year ${state.year} Orders Locked In (${lockedCount}/${totalSurvivors}) — Waiting for other Houses...`;
+    } else if (ui.scoutMode) {
+      const hasBird = hasSkill(viewer, 'scouting', 1);
+      const hasWideSweep = hasSkill(viewer, 'scouting', 2);
       text = hasWideSweep
         ? `Scout Mode (Wide Sweep): Click any distant hex to chart a 3-hex vertex triangle (distance Food), or an adjacent hex (1🌾)`
         : hasBird
@@ -546,10 +714,10 @@ function renderPhaseBanner() {
       const label = state.tiles[ui.actionFromHexId]?.label || ui.actionFromHexId;
       text = `🏹 Queue Bombard from ${label}: Click a highlighted enemy hex to fire over walls`;
     } else {
-      const queuedCount = (activePlayer.queuedOrders || []).length;
+      const queuedCount = (viewer.queuedOrders || []).length;
       const queuedHint = queuedCount > 0 ? ` · 📜 ${queuedCount} queued` : '';
-      const titheHint = activePlayer.tithePending ? ' · 👑 Capital Tithe available (+1)' : '';
-      text = `${activePlayer.name} — Planning Year ${state.year}${queuedHint}${titheHint}`;
+      const titheHint = viewer.tithePending ? ' · 👑 Capital Tithe available (+1)' : '';
+      text = `${viewer.name} — Planning Year ${state.year}${queuedHint}${titheHint}`;
     }
   } else if (state.phase === 'gameover') {
     const winner = getPlayerById(state, state.winnerId);
@@ -557,7 +725,7 @@ function renderPhaseBanner() {
   }
 
   let statusHtml = '';
-  if (ui.statusMessage && !state.awaitingHandoff) {
+  if (ui.statusMessage && !isCurtained) {
     statusHtml = `<span class="phase-status${ui.statusMessage.isError ? ' is-error' : ''}">${escapeHtml(ui.statusMessage.text)}</span>`;
   }
 
@@ -584,21 +752,26 @@ function renderBoardLegend() {
 
 // ---------------- Board ----------------
 function renderBoard() {
-  const isCurtained = Boolean(state.awaitingHandoff && ui.activeModal !== 'lobby');
+  const isCurtained = Boolean(mode !== 'online' && state.awaitingHandoff && ui.activeModal !== 'lobby');
   if (isCurtained) {
     dom.boardContainer.classList.remove('angled-view');
     dom.boardContainer.innerHTML = `<div class="veiled-message">Cartographer's Map Sealed</div>`;
     return;
   }
 
-  const activePlayer = getActivePlayer(state);
+  const viewer = getViewerPlayer(state);
   const { moveTargets, bombardTargets } = getActiveActionTargets();
+  const draftStep = getViewerDraftStep(viewer);
+  const boardState =
+    (draftStep === 'rank' || draftStep === 'waiting') && state.phase === 'draft_scout'
+      ? { ...state, phase: 'draft_rank' }
+      : state;
 
   renderHexBoard(
     dom.boardContainer,
-    state,
+    boardState,
     {
-      viewerPlayerId: activePlayer ? activePlayer.id : null,
+      viewerPlayerId: viewer ? viewer.id : null,
       selectedHexId: ui.selectedHexId,
       hoveredHexId: ui.hoveredHexId,
       marchTargetIds: ui.actionMode === 'march' ? moveTargets : [],
@@ -617,18 +790,18 @@ function renderBoard() {
 
 // ---------------- Bottom Hand ----------------
 function renderHand() {
-  const isCurtained = Boolean(state.awaitingHandoff && ui.activeModal !== 'lobby');
+  const isCurtained = Boolean(mode !== 'online' && state.awaitingHandoff && ui.activeModal !== 'lobby');
   if (isCurtained) {
     dom.bottomHand.innerHTML = `<div class="veiled-message" style="grid-column:1 / -1;color:#d6c5a3;">Treasury &amp; Hexagon Intel Cards Sealed</div>`;
     return;
   }
 
-  const activePlayer = getActivePlayer(state);
+  const viewer = getViewerPlayer(state);
   renderBottomHand(
     dom.bottomHand,
     state,
     {
-      viewerPlayerId: activePlayer ? activePlayer.id : null,
+      viewerPlayerId: viewer ? viewer.id : null,
       selectedHexId: ui.selectedHexId,
       hoveredHexId: ui.hoveredHexId,
       sortMode: ui.sortMode,
@@ -661,22 +834,28 @@ function handleHoverCard(hexId) {
 
 // ---------------- Right Side Panel: Players ----------------
 function renderPlayersPanel() {
-  const activePlayer = getActivePlayer(state);
+  const viewer = getViewerPlayer(state);
+  const isDraft = state.phase === 'draft_scout' || state.phase === 'draft_rank';
   const rowsHtml = state.players
     .map((p) => {
-      const isActive =
-        activePlayer && p.id === activePlayer.id && state.phase !== 'gameover';
-      const territoryCount = getOwnedTiles(state, p.id).length;
+      const isHighlighted = viewer && p.id === viewer.id && state.phase !== 'gameover';
+      const territoryCount =
+        typeof p.ownedCount === 'number' ? p.ownedCount : getOwnedTiles(state, p.id).length;
       const relicCount = Array.isArray(p.relicsClaimed) ? p.relicsClaimed.length : 0;
       const classes = [
         'player-row',
-        isActive ? 'active-turn' : '',
+        isHighlighted ? 'active-turn' : '',
         p.eliminated ? 'eliminated' : '',
       ]
         .filter(Boolean)
         .join(' ');
 
-      const lockBadge = state.phase === 'playing' && !p.eliminated && p.lockedInYear ? ' · 🔒' : '';
+      const lockBadge =
+        state.phase === 'playing' && !p.eliminated && p.lockedInYear
+          ? ' · 🔒'
+          : isDraft && !p.eliminated && p.draftConfirmed
+          ? ' · ✓'
+          : '';
       const statsText = p.eliminated
         ? 'Eliminated'
         : `${territoryCount} hex · ✦ ${relicCount}${lockBadge}`;
@@ -704,7 +883,7 @@ function renderPlayersPanel() {
 
 // ---------------- Inspector Sub-Widgets (Tithe & Merchant) ----------------
 function buildCapitalTitheHtml(activePlayer) {
-  if (state.phase !== 'playing' || !activePlayer || !activePlayer.tithePending) {
+  if (state.phase !== 'playing' || !activePlayer || !activePlayer.tithePending || activePlayer.lockedInYear) {
     return '';
   }
   return `
@@ -722,7 +901,7 @@ function buildCapitalTitheHtml(activePlayer) {
 }
 
 function buildMerchantWidgetHtml(activePlayer) {
-  if (state.phase !== 'playing' || !activePlayer) return '';
+  if (state.phase !== 'playing' || !activePlayer || activePlayer.lockedInYear) return '';
 
   const canAny = RESOURCE_KEYS.some((k) => (activePlayer.resources?.[k] || 0) >= 3);
   if ((activePlayer.resources?.[ui.merchantGive] || 0) < 3) {
@@ -837,17 +1016,18 @@ function buildQueuedOrdersHtml(activePlayer) {
 function bindInspectorWidgets(activePlayer) {
   dom.inspectorPanel.querySelectorAll('[data-cancel-order]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (!activePlayer) return;
+      if (!activePlayer || activePlayer.lockedInYear) return;
       const orderId = btn.getAttribute('data-cancel-order');
-      const res = cancelQueuedOrder(state, activePlayer.id, orderId);
+      const res = dispatchGameAction({ type: 'CANCEL_ORDER', orderId });
       if (!res.ok) {
         setStatus(res.error || 'Could not cancel queued order.', true);
-      } else {
+      } else if (!res.pending) {
         const desc = formatQueuedOrderLabel(res.order);
         const refundNote = res.order?.cost ? ' (resources refunded)' : '';
         setStatus(`Cancelled ${desc}${refundNote}`);
       }
-      renderAll();
+      if (!res.pending) renderAll();
+      else renderPhaseBanner();
     });
   });
 
@@ -858,16 +1038,17 @@ function bindInspectorWidgets(activePlayer) {
 
   dom.inspectorPanel.querySelectorAll('[data-tithe-res]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (!activePlayer) return;
+      if (!activePlayer || activePlayer.lockedInYear) return;
       const resType = btn.getAttribute('data-tithe-res');
-      const res = claimCapitalTithe(state, activePlayer.id, resType);
+      const res = dispatchGameAction({ type: 'CLAIM_TITHE', resource: resType });
       if (!res.ok) {
         setStatus(res.error, true);
       } else {
         const meta = RESOURCE_INFO[resType];
         setStatus(`Claimed Annual Capital Tithe: +1 ${meta.icon} ${meta.label}`);
       }
-      renderAll();
+      if (!res.pending) renderAll();
+      else renderPhaseBanner();
     });
   });
 
@@ -885,10 +1066,14 @@ function bindInspectorWidgets(activePlayer) {
 
   dom.inspectorPanel.querySelectorAll('[data-merchant-get]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (!activePlayer) return;
+      if (!activePlayer || activePlayer.lockedInYear) return;
       const getRes = btn.getAttribute('data-merchant-get');
       const giveRes = ui.merchantGive;
-      const res = merchantExchange(state, activePlayer.id, giveRes, getRes);
+      const res = dispatchGameAction({
+        type: 'MERCHANT_EXCHANGE',
+        giveResource: giveRes,
+        getResource: getRes,
+      });
       if (!res.ok) {
         setStatus(res.error, true);
       } else {
@@ -896,15 +1081,17 @@ function bindInspectorWidgets(activePlayer) {
           `Merchant Exchange: 3${RESOURCE_INFO[giveRes].icon} → +1${RESOURCE_INFO[getRes].icon} ${RESOURCE_INFO[getRes].label}`
         );
       }
-      renderAll();
+      if (!res.pending) renderAll();
+      else renderPhaseBanner();
     });
   });
 }
 
 // ---------------- Right Side Panel: Hex Inspector ----------------
 function renderInspectorPanel() {
-  const isCurtained = Boolean(state.awaitingHandoff && ui.activeModal !== 'lobby');
-  const activePlayer = getActivePlayer(state);
+  const isCurtained = Boolean(mode !== 'online' && state.awaitingHandoff && ui.activeModal !== 'lobby');
+  const activePlayer = getViewerPlayer(state);
+  const draftStep = getViewerDraftStep(activePlayer);
 
   dom.inspectorPanel.style.maxHeight = '62%';
   dom.inspectorPanel.style.overflowY = 'auto';
@@ -917,7 +1104,7 @@ function renderInspectorPanel() {
     return;
   }
 
-  if (state.phase === 'draft_rank' && activePlayer) {
+  if ((draftStep === 'rank' || draftStep === 'waiting') && activePlayer) {
     const ranked = activePlayer.draftRankedIds || [];
     const rankSlots = [
       { idx: 0, label: '1st', bg: '#d4a238', fg: '#1f140b' },
@@ -941,6 +1128,20 @@ function renderInspectorPanel() {
         `;
       })
       .join('');
+
+    if (draftStep === 'waiting') {
+      dom.inspectorPanel.innerHTML = `
+        <div class="panel-title">
+          <span>Capital Priority</span>
+          <span>Locked In</span>
+        </div>
+        <div>${slotsHtml}</div>
+        <div class="inspector-hint" style="color:var(--food-color);font-weight:700;font-style:normal;">
+          ✓ Your 3 Capital ranks are locked in — waiting for other Houses...
+        </div>
+      `;
+      return;
+    }
 
     dom.inspectorPanel.innerHTML = `
       <div class="panel-title">
@@ -1008,7 +1209,7 @@ function renderInspectorPanel() {
     hasSkill(activePlayer, 'scouting', 3) && activePlayer.liveSpyHexId === tile.id;
   const liveVision = hasLiveVision(state, activePlayer.id, tile.id);
   const isPassiveLiveVision = liveVision && !isOwned && !isNeutralOccupied;
-  const isPlaying = state.phase === 'playing';
+  const isPlaying = state.phase === 'playing' && !activePlayer.lockedInYear;
   const hasLiveSpySkill = hasSkill(activePlayer, 'scouting', 3);
 
   const liveSpyBtnHtml =
@@ -1273,30 +1474,33 @@ function renderInspectorPanel() {
     bindInspectorWidgets(activePlayer);
 
     dom.inspectorPanel.querySelector('#act-set-live-spy')?.addEventListener('click', () => {
-      const res = setLiveSpy(state, activePlayer.id, tile.id);
+      const res = dispatchGameAction({ type: 'SET_LIVE_SPY', hexId: tile.id });
       if (!res.ok) setStatus(res.error, true);
-      else setStatus(`👁 Live Spy positioned on ${res.label}!`);
-      renderAll();
+      else if (!res.pending) setStatus(`👁 Live Spy positioned on ${res.label}!`);
+      if (!res.pending) renderAll();
+      else renderPhaseBanner();
     });
 
     dom.inspectorPanel.querySelector('#act-scout-hex')?.addEventListener('click', () => {
-      const res = scoutHex(state, activePlayer.id, tile.id);
+      const res = dispatchGameAction({ type: 'SCOUT_HEX', hexId: tile.id });
       if (!res.ok) {
         setStatus(res.error, true);
       } else {
         ui.scoutMode = false;
-        setStatus(`Charted ${res.revealedLabels.join(', ')}`);
+        if (!res.pending) setStatus(`Charted ${res.revealedLabels.join(', ')}`);
       }
-      renderAll();
+      if (!res.pending) renderAll();
+      else renderPhaseBanner();
     });
 
     dom.inspectorPanel.querySelectorAll('[data-recruit]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const unitType = btn.getAttribute('data-recruit');
-        const res = recruitUnit(state, activePlayer.id, tile.id, unitType);
+        const res = dispatchGameAction({ type: 'RECRUIT_UNIT', hexId: tile.id, unitType });
         if (!res.ok) setStatus(res.error, true);
         else clearStatus();
-        renderAll();
+        if (!res.pending) renderAll();
+        else renderPhaseBanner();
       });
     });
 
@@ -1329,21 +1533,23 @@ function renderInspectorPanel() {
     });
 
     dom.inspectorPanel.querySelector('#act-city')?.addEventListener('click', () => {
-      const res = buildCity(state, activePlayer.id, tile.id);
+      const res = dispatchGameAction({ type: 'BUILD_CITY', hexId: tile.id });
       if (!res.ok) setStatus(res.error, true);
       else clearStatus();
-      renderAll();
+      if (!res.pending) renderAll();
+      else renderPhaseBanner();
     });
 
     dom.inspectorPanel.querySelector('#act-build-outpost')?.addEventListener('click', () => {
-      const res = queueBuildOutpost(state, activePlayer.id, tile.id);
+      const res = dispatchGameAction({ type: 'QUEUE_OUTPOST', hexId: tile.id });
       if (!res.ok) {
         setStatus(res.error, true);
       } else {
         ui.outpostMode = false;
         setStatus(`Queued Outpost at ${tile.label} (1🌾 1🪵 reserved)`);
       }
-      renderAll();
+      if (!res.pending) renderAll();
+      else renderPhaseBanner();
     });
 
     dom.inspectorPanel.querySelector('#act-wall-edge')?.addEventListener('click', () => {
@@ -1468,35 +1674,38 @@ function renderInspectorPanel() {
   bindInspectorWidgets(activePlayer);
 
   dom.inspectorPanel.querySelector('#act-build-outpost')?.addEventListener('click', () => {
-    const res = queueBuildOutpost(state, activePlayer.id, tile.id);
+    const res = dispatchGameAction({ type: 'QUEUE_OUTPOST', hexId: tile.id });
     if (!res.ok) {
       setStatus(res.error, true);
     } else {
       ui.outpostMode = false;
       setStatus(`Queued Outpost at ${tile.label} (1🌾 1🪵 reserved)`);
     }
-    renderAll();
+    if (!res.pending) renderAll();
+    else renderPhaseBanner();
   });
 
   dom.inspectorPanel.querySelector('#act-scout-hex')?.addEventListener('click', () => {
-    const res = scoutHex(state, activePlayer.id, tile.id);
+    const res = dispatchGameAction({ type: 'SCOUT_HEX', hexId: tile.id });
     if (!res.ok) {
       setStatus(res.error, true);
     } else {
       ui.scoutMode = false;
-      setStatus(`Charted ${res.revealedLabels.join(', ')}`);
+      if (!res.pending) setStatus(`Charted ${res.revealedLabels.join(', ')}`);
     }
-    renderAll();
+    if (!res.pending) renderAll();
+    else renderPhaseBanner();
   });
 
   dom.inspectorPanel.querySelector('#act-set-live-spy')?.addEventListener('click', () => {
-    const res = setLiveSpy(state, activePlayer.id, tile.id);
+    const res = dispatchGameAction({ type: 'SET_LIVE_SPY', hexId: tile.id });
     if (!res.ok) {
       setStatus(res.error, true);
-    } else {
+    } else if (!res.pending) {
       setStatus(`👁 Live Spy positioned on ${res.label}!`);
     }
-    renderAll();
+    if (!res.pending) renderAll();
+    else renderPhaseBanner();
   });
 }
 
@@ -1521,52 +1730,62 @@ function renderChroniclePanel() {
 
 // ---------------- Hex Click Handler ----------------
 function handleSelectHex(hexId) {
-  if (state.awaitingHandoff) return;
-  const activePlayer = getActivePlayer(state);
-  if (!activePlayer) return;
+  if (mode !== 'online' && state.awaitingHandoff) return;
+  const viewer = getViewerPlayer(state);
+  if (!viewer) return;
 
-  if (state.phase === 'draft_scout') {
-    const res = draftScoutHex(state, hexId);
-    if (!res.ok) {
-      setStatus(res.error, true);
-    } else {
-      ui.selectedHexId = hexId;
-      clearStatus();
-    }
+  const draftStep = getViewerDraftStep(viewer);
+  if (draftStep === 'waiting') {
+    ui.selectedHexId = hexId;
     renderAll();
     return;
   }
 
-  if (state.phase === 'draft_rank') {
-    const res = toggleCapitalRank(state, hexId);
+  if (draftStep === 'scout') {
+    const res = dispatchGameAction({ type: 'DRAFT_SCOUT', hexId });
     if (!res.ok) {
       setStatus(res.error, true);
     } else {
       ui.selectedHexId = hexId;
       clearStatus();
     }
-    renderAll();
+    if (!res.pending) renderAll();
+    else renderPhaseBanner();
+    return;
+  }
+
+  if (draftStep === 'rank') {
+    const res = dispatchGameAction({ type: 'TOGGLE_CAPITAL_RANK', hexId });
+    if (!res.ok) {
+      setStatus(res.error, true);
+    } else {
+      ui.selectedHexId = hexId;
+      clearStatus();
+    }
+    if (!res.pending) renderAll();
+    else renderPhaseBanner();
     return;
   }
 
   if (state.phase === 'playing') {
-    if (ui.scoutMode) {
-      const res = scoutHex(state, activePlayer.id, hexId);
+    if (ui.scoutMode && !viewer.lockedInYear) {
+      const res = dispatchGameAction({ type: 'SCOUT_HEX', hexId });
       if (!res.ok) {
         setStatus(res.error, true);
       } else {
         ui.scoutMode = false;
         ui.selectedHexId = hexId;
-        setStatus(`Charted ${res.revealedLabels.join(', ')}`);
+        if (!res.pending) setStatus(`Charted ${res.revealedLabels.join(', ')}`);
       }
-      renderAll();
+      if (!res.pending) renderAll();
+      else renderPhaseBanner();
       return;
     }
 
-    if (ui.outpostMode) {
+    if (ui.outpostMode && !viewer.lockedInYear) {
       const outpostTargets = getOutpostTargetIds();
       if (outpostTargets.includes(hexId)) {
-        const res = queueBuildOutpost(state, activePlayer.id, hexId);
+        const res = dispatchGameAction({ type: 'QUEUE_OUTPOST', hexId });
         ui.outpostMode = false;
         if (!res.ok) {
           setStatus(res.error, true);
@@ -1574,17 +1793,18 @@ function handleSelectHex(hexId) {
           ui.selectedHexId = hexId;
           setStatus(`Queued Outpost at ${state.tiles[hexId]?.label || hexId} (1🌾 1🪵 reserved)`);
         }
-        renderAll();
+        if (!res.pending) renderAll();
+        else renderPhaseBanner();
         return;
       }
       ui.outpostMode = false;
     }
 
-    if (ui.actionMode === 'march' && ui.actionFromHexId) {
+    if (ui.actionMode === 'march' && ui.actionFromHexId && !viewer.lockedInYear) {
       const { moveTargets } = getActiveActionTargets();
       if (moveTargets.includes(hexId)) {
         const fromHexId = ui.actionFromHexId;
-        const res = queueMarch(state, activePlayer.id, fromHexId, hexId);
+        const res = dispatchGameAction({ type: 'QUEUE_MARCH', fromHexId, toHexId: hexId });
         ui.actionMode = null;
         ui.actionFromHexId = null;
         if (!res.ok) {
@@ -1595,18 +1815,19 @@ function handleSelectHex(hexId) {
           const toLabel = state.tiles[hexId]?.label || hexId;
           setStatus(`Queued March: ${fromLabel} → ${toLabel}`);
         }
-        renderAll();
+        if (!res.pending) renderAll();
+        else renderPhaseBanner();
         return;
       }
       ui.actionMode = null;
       ui.actionFromHexId = null;
     }
 
-    if (ui.actionMode === 'bombard' && ui.actionFromHexId) {
+    if (ui.actionMode === 'bombard' && ui.actionFromHexId && !viewer.lockedInYear) {
       const { bombardTargets } = getActiveActionTargets();
       if (bombardTargets.includes(hexId)) {
         const fromHexId = ui.actionFromHexId;
-        const res = queueBombard(state, activePlayer.id, fromHexId, hexId);
+        const res = dispatchGameAction({ type: 'QUEUE_BOMBARD', fromHexId, toHexId: hexId });
         ui.actionMode = null;
         ui.actionFromHexId = null;
         if (!res.ok) {
@@ -1617,7 +1838,8 @@ function handleSelectHex(hexId) {
           const toLabel = state.tiles[hexId]?.label || hexId;
           setStatus(`Queued Bombard: ${fromLabel} → ${toLabel}`);
         }
-        renderAll();
+        if (!res.pending) renderAll();
+        else renderPhaseBanner();
         return;
       }
       ui.actionMode = null;
@@ -1640,17 +1862,267 @@ function handleSelectHex(hexId) {
 
 // ---------------- Modals & Overlays ----------------
 function renderLobbyModal() {
-  const playerCountBtns = [2, 3, 4]
-    .map(
-      (n) => `
-        <button
-          type="button"
-          class="btn${ui.lobbyPlayerCount === n ? ' btn-gold btn-active' : ''}"
-          data-player-count="${n}"
-        >${n} Houses</button>
+  const client = getOnlineClient();
+  const savedSession = client.getSavedSession();
+  const isOnlineTab = ui.lobbyTab === 'online';
+
+  const tabsHtml = `
+    <div class="lobby-tabs" role="tablist" aria-label="Match Mode">
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${!isOnlineTab}"
+        class="lobby-tab${!isOnlineTab ? ' active' : ''}"
+        id="lobby-tab-local"
+      >Local Hotseat</button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${isOnlineTab}"
+        class="lobby-tab${isOnlineTab ? ' active' : ''}"
+        id="lobby-tab-online"
+      >Online Multiplayer</button>
+    </div>
+  `;
+
+  let bodyContentHtml = '';
+
+  if (!isOnlineTab) {
+    const playerCountBtns = [2, 3, 4]
+      .map(
+        (n) => `
+          <button
+            type="button"
+            class="btn${ui.lobbyPlayerCount === n ? ' btn-gold btn-active' : ''}"
+            data-player-count="${n}"
+          >${n} Houses</button>
+        `
+      )
+      .join('');
+
+    bodyContentHtml = `
+      <div class="lobby-section">
+        <div class="lobby-section-label">Select Number of Houses</div>
+        <div class="lobby-btn-row">${playerCountBtns}</div>
+      </div>
+
+      <div class="lobby-section">
+        <div class="lobby-section-label">Hot-Seat Privacy Hand-Off Curtain</div>
+        <div class="lobby-btn-row">
+          <button
+            type="button"
+            class="btn btn-sm${ui.lobbyPrivacyCurtain ? ' btn-gold btn-active' : ''}"
+            id="lobby-curtain-on"
+          >Curtain On (Recommended for Hot-Seat)</button>
+          <button
+            type="button"
+            class="btn btn-sm${!ui.lobbyPrivacyCurtain ? ' btn-gold btn-active' : ''}"
+            id="lobby-curtain-off"
+          >Curtain Off (Solo Playtest)</button>
+        </div>
+      </div>
+
+      <div class="lobby-summary">
+        <strong>The Cartographer's Frontier:</strong> Every hex begins shrouded in parchment fog.
+        Chart 5 opening hexes, secretly rank your top 3 Capitals, settle Outposts, build hard-block Stone Walls,
+        command Infantry, Archers (shoot over walls), Cavalry (2-hex raids), &amp; Siege Machines (smash walls),
+        trade static Intel Cards in the Ledger, and become the Last House Standing.
+      </div>
+
+      <div class="lobby-footer">
+        ${
+          ui.hasStartedMatch
+            ? `<button type="button" class="btn" id="lobby-cancel-bottom">Cancel</button>`
+            : ''
+        }
+        <button type="button" class="btn btn-wax" id="lobby-start">Begin Year ${START_YEAR}</button>
+      </div>
+    `;
+  } else if (roomInfo && !roomInfo.started) {
+    const seats = Array.isArray(roomInfo.seats) ? roomInfo.seats : [];
+    const maxPlayers = Number(roomInfo.maxPlayers) || 4;
+    const isHost = roomInfo.yourPlayerId === roomInfo.hostPlayerId;
+    const canStart = seats.length >= 2;
+
+    const seatRows = [];
+    for (let i = 0; i < maxPlayers; i++) {
+      const seat = seats[i];
+      if (seat) {
+        const isYou = seat.playerId === roomInfo.yourPlayerId;
+        const isSeatHost = seat.playerId === roomInfo.hostPlayerId;
+        const statusClass = seat.connected === false ? 'disconnected' : 'connected';
+        const statusLabel = seat.connected === false ? 'Offline' : 'Connected';
+        seatRows.push(`
+          <div class="seat-row">
+            <span class="seat-identity">
+              <span class="seat-status-dot ${statusClass}" title="${statusLabel}"></span>
+              <span class="seat-crest" style="background:${escapeHtml(seat.color || '#8c2620')};"></span>
+              <strong>${escapeHtml(seat.name || seat.houseName || 'Player')}</strong>
+              ${seat.houseName && seat.name && seat.houseName !== seat.name ? `<span style="color:var(--ink-muted);font-size:0.84rem;">(${escapeHtml(seat.houseName)})</span>` : ''}
+            </span>
+            <span class="seat-meta">
+              ${isSeatHost ? '<span class="seat-badge">Host</span>' : ''}
+              ${isYou ? '<span class="seat-badge">You</span>' : ''}
+            </span>
+          </div>
+        `);
+      } else {
+        seatRows.push(`
+          <div class="seat-row is-empty">
+            <span>Waiting for player...</span>
+            <span class="seat-meta">Seat ${i + 1}</span>
+          </div>
+        `);
+      }
+    }
+
+    bodyContentHtml = `
+      ${ui.lobbyError ? `<div class="lobby-error">${escapeHtml(ui.lobbyError)}</div>` : ''}
+
+      <div class="room-code-banner">
+        <div style="font-family:var(--font-display);font-size:0.74rem;letter-spacing:0.12em;text-transform:uppercase;color:#dfd0b0;">
+          Room Code
+        </div>
+        <div class="room-code-row">
+          <span class="room-code-pill" id="room-code-value">${escapeHtml(roomInfo.roomCode)}</span>
+          <button type="button" class="btn btn-gold btn-sm" id="btn-copy-room-code">
+            ${ui.copiedRoomCode ? '✓ Copied' : 'Copy Code'}
+          </button>
+        </div>
+        <div class="room-code-hint">
+          Open another browser tab or share this URL with friends to join!
+        </div>
+      </div>
+
+      <div class="lobby-section">
+        <div class="lobby-section-label">Waiting Room (${seats.length}/${maxPlayers} Houses)</div>
+        <div class="seat-list">${seatRows.join('')}</div>
+      </div>
+
+      <div class="lobby-footer" style="justify-content:space-between;align-items:center;">
+        <button type="button" class="btn" id="btn-leave-room">Leave Room</button>
+        ${
+          isHost
+            ? `<button type="button" class="btn btn-wax" id="btn-start-online-match" ${canStart ? '' : 'disabled'}>Start Match</button>`
+            : `<span class="waiting-host-note">Waiting for host to start...</span>`
+        }
+      </div>
+    `;
+  } else if (roomInfo && roomInfo.started) {
+    const seats = Array.isArray(roomInfo.seats) ? roomInfo.seats : [];
+    const seatRows = seats
+      .map((seat) => {
+        const isYou = seat.playerId === roomInfo.yourPlayerId;
+        const statusClass = seat.connected === false ? 'disconnected' : 'connected';
+        return `
+          <div class="seat-row">
+            <span class="seat-identity">
+              <span class="seat-status-dot ${statusClass}"></span>
+              <span class="seat-crest" style="background:${escapeHtml(seat.color || '#8c2620')};"></span>
+              <strong>${escapeHtml(seat.name || seat.houseName || 'Player')}</strong>
+            </span>
+            <span class="seat-meta">
+              ${isYou ? '<span class="seat-badge">You</span>' : ''}
+            </span>
+          </div>
+        `;
+      })
+      .join('');
+
+    bodyContentHtml = `
+      <div class="room-code-banner">
+        <div style="font-family:var(--font-display);font-size:0.74rem;letter-spacing:0.12em;text-transform:uppercase;color:#dfd0b0;">
+          Active Online Room
+        </div>
+        <div class="room-code-row">
+          <span class="room-code-pill">${escapeHtml(roomInfo.roomCode)}</span>
+          <button type="button" class="btn btn-gold btn-sm" id="btn-copy-room-code">
+            ${ui.copiedRoomCode ? '✓ Copied' : 'Copy Code'}
+          </button>
+        </div>
+      </div>
+
+      <div class="lobby-section">
+        <div class="lobby-section-label">Connected Houses</div>
+        <div class="seat-list">${seatRows}</div>
+      </div>
+
+      <div class="lobby-footer" style="justify-content:space-between;">
+        <button type="button" class="btn" id="btn-leave-room">Leave Room</button>
+        <button type="button" class="btn btn-wax" id="lobby-cancel-bottom">Return to Match</button>
+      </div>
+    `;
+  } else {
+    const maxPlayerBtns = [2, 3, 4]
+      .map(
+        (n) => `
+          <button
+            type="button"
+            class="btn btn-sm${ui.lobbyOnlineMaxPlayers === n ? ' btn-gold btn-active' : ''}"
+            data-online-max="${n}"
+          >${n}P</button>
+        `
+      )
+      .join('');
+
+    const rejoinHtml = savedSession
+      ? `
+        <div class="lobby-rejoin-banner">
+          <span>Previous session found for Room <strong>${escapeHtml(savedSession.roomCode)}</strong></span>
+          <button type="button" class="btn btn-gold btn-sm" id="btn-rejoin-room">
+            Rejoin Room ${escapeHtml(savedSession.roomCode)}
+          </button>
+        </div>
       `
-    )
-    .join('');
+      : '';
+
+    bodyContentHtml = `
+      ${ui.lobbyError ? `<div class="lobby-error">${escapeHtml(ui.lobbyError)}</div>` : ''}
+      ${rejoinHtml}
+
+      <div class="lobby-section">
+        <label class="lobby-section-label" for="lobby-player-name" style="display:block;">Player Name</label>
+        <input
+          type="text"
+          id="lobby-player-name"
+          class="lobby-input"
+          maxlength="24"
+          placeholder="Cartographer"
+          value="${escapeHtml(ui.lobbyPlayerName)}"
+        />
+      </div>
+
+      <div class="lobby-online-grid">
+        <div class="lobby-card">
+          <div class="lobby-card-title">Create Room</div>
+          <div class="lobby-btn-row">${maxPlayerBtns}</div>
+          <button type="button" class="btn btn-wax" id="btn-create-room" style="margin-top:auto;">
+            Create Online Room
+          </button>
+        </div>
+
+        <div class="lobby-card">
+          <div class="lobby-card-title">Join Room</div>
+          <input
+            type="text"
+            id="lobby-join-code"
+            class="lobby-input lobby-input-code"
+            maxlength="4"
+            placeholder="K9X2"
+            value="${escapeHtml(ui.lobbyJoinCode)}"
+            aria-label="4-letter Room Code"
+          />
+          <button type="button" class="btn btn-gold" id="btn-join-room" style="margin-top:auto;">
+            Join Room
+          </button>
+        </div>
+      </div>
+
+      <div class="lobby-summary">
+        <strong>Authoritative Online Fog of War:</strong> Each player views only their own live vision and static Intel Cards in their own browser. Turn 0 Draft and every Year's orders resolve simultaneously!
+      </div>
+    `;
+  }
 
   dom.modalRoot.innerHTML = `
     <div class="modal-dialog lobby-dialog" role="dialog" aria-modal="true" aria-label="New Match Setup">
@@ -1663,45 +2135,23 @@ function renderLobbyModal() {
         }
       </div>
       <div class="modal-body">
-        <div class="lobby-section">
-          <div class="lobby-section-label">Select Number of Houses</div>
-          <div class="lobby-btn-row">${playerCountBtns}</div>
-        </div>
-
-        <div class="lobby-section">
-          <div class="lobby-section-label">Hot-Seat Privacy Hand-Off Curtain</div>
-          <div class="lobby-btn-row">
-            <button
-              type="button"
-              class="btn btn-sm${ui.lobbyPrivacyCurtain ? ' btn-gold btn-active' : ''}"
-              id="lobby-curtain-on"
-            >Curtain On (Recommended for Hot-Seat)</button>
-            <button
-              type="button"
-              class="btn btn-sm${!ui.lobbyPrivacyCurtain ? ' btn-gold btn-active' : ''}"
-              id="lobby-curtain-off"
-            >Curtain Off (Solo Playtest)</button>
-          </div>
-        </div>
-
-        <div class="lobby-summary">
-          <strong>The Cartographer's Frontier:</strong> Every hex begins shrouded in parchment fog.
-          Chart 5 opening hexes, secretly rank your top 3 Capitals, settle Outposts, build hard-block Stone Walls,
-          command Infantry, Archers (shoot over walls), Cavalry (2-hex raids), &amp; Siege Machines (smash walls),
-          trade static Intel Cards in the Ledger, and become the Last House Standing.
-        </div>
-
-        <div class="lobby-footer">
-          ${
-            ui.hasStartedMatch
-              ? `<button type="button" class="btn" id="lobby-cancel-bottom">Cancel</button>`
-              : ''
-          }
-          <button type="button" class="btn btn-wax" id="lobby-start">Begin Year ${START_YEAR}</button>
-        </div>
+        ${tabsHtml}
+        ${bodyContentHtml}
       </div>
     </div>
   `;
+
+  dom.modalRoot.querySelector('#lobby-tab-local')?.addEventListener('click', () => {
+    ui.lobbyTab = 'local';
+    ui.lobbyError = '';
+    renderLobbyModal();
+  });
+
+  dom.modalRoot.querySelector('#lobby-tab-online')?.addEventListener('click', () => {
+    ui.lobbyTab = 'online';
+    ui.lobbyError = '';
+    renderLobbyModal();
+  });
 
   dom.modalRoot.querySelectorAll('[data-player-count]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1729,6 +2179,85 @@ function renderLobbyModal() {
 
   dom.modalRoot.querySelector('#lobby-start')?.addEventListener('click', () => {
     startNewMatch(ui.lobbyPlayerCount, ui.lobbyPrivacyCurtain);
+  });
+
+  // Online Lobby bindings
+  dom.modalRoot.querySelector('#lobby-player-name')?.addEventListener('input', (e) => {
+    ui.lobbyPlayerName = e.target.value;
+  });
+
+  dom.modalRoot.querySelector('#lobby-join-code')?.addEventListener('input', (e) => {
+    const cleaned = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    ui.lobbyJoinCode = cleaned;
+    if (e.target.value !== cleaned) {
+      e.target.value = cleaned;
+    }
+  });
+
+  dom.modalRoot.querySelectorAll('[data-online-max]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.lobbyOnlineMaxPlayers = Number(btn.getAttribute('data-online-max')) || 4;
+      renderLobbyModal();
+    });
+  });
+
+  dom.modalRoot.querySelector('#btn-create-room')?.addEventListener('click', () => {
+    const playerName = (ui.lobbyPlayerName || '').trim() || 'Cartographer';
+    ui.lobbyPlayerName = playerName;
+    ui.lobbyError = '';
+    client.createRoom(playerName, ui.lobbyOnlineMaxPlayers).catch((err) => {
+      ui.lobbyError = err?.message || 'Could not connect to multiplayer server.';
+      renderLobbyModal();
+    });
+  });
+
+  dom.modalRoot.querySelector('#btn-join-room')?.addEventListener('click', () => {
+    const code = (ui.lobbyJoinCode || '').trim().toUpperCase();
+    if (code.length !== 4) {
+      ui.lobbyError = 'Enter a 4-letter Room Code to join.';
+      renderLobbyModal();
+      return;
+    }
+    const playerName = (ui.lobbyPlayerName || '').trim() || 'Cartographer';
+    ui.lobbyPlayerName = playerName;
+    ui.lobbyError = '';
+    client.joinRoom(code, playerName).catch((err) => {
+      ui.lobbyError = err?.message || 'Could not join online room.';
+      renderLobbyModal();
+    });
+  });
+
+  dom.modalRoot.querySelector('#btn-rejoin-room')?.addEventListener('click', () => {
+    if (!savedSession) return;
+    ui.lobbyError = '';
+    const name = (ui.lobbyPlayerName || '').trim() || savedSession.playerName || 'Cartographer';
+    client.joinRoom(savedSession.roomCode, name, savedSession.sessionToken).catch((err) => {
+      ui.lobbyError = err?.message || 'Could not rejoin saved room.';
+      renderLobbyModal();
+    });
+  });
+
+  dom.modalRoot.querySelector('#btn-copy-room-code')?.addEventListener('click', () => {
+    if (!roomInfo?.roomCode) return;
+    const code = roomInfo.roomCode;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(code).catch(() => {});
+    }
+    ui.copiedRoomCode = true;
+    renderLobbyModal();
+    setTimeout(() => {
+      ui.copiedRoomCode = false;
+      if (ui.activeModal === 'lobby') renderLobbyModal();
+    }, 1800);
+  });
+
+  dom.modalRoot.querySelector('#btn-start-online-match')?.addEventListener('click', () => {
+    ui.lobbyError = '';
+    client.startMatch();
+  });
+
+  dom.modalRoot.querySelector('#btn-leave-room')?.addEventListener('click', () => {
+    handleLeaveOnlineRoom();
   });
 }
 
@@ -1774,7 +2303,11 @@ function renderHandoffCurtain() {
 
 function renderVictoryModal() {
   const winner = getPlayerById(state, state.winnerId);
-  const territoryCount = winner ? getOwnedTiles(state, winner.id).length : 0;
+  const territoryCount = winner
+    ? typeof winner.ownedCount === 'number'
+      ? winner.ownedCount
+      : getOwnedTiles(state, winner.id).length
+    : 0;
   const relicCount = winner ? winner.relicsClaimed.length : 0;
 
   dom.modalRoot.innerHTML = `
@@ -1808,7 +2341,7 @@ function renderVictoryModal() {
 }
 
 function renderModal() {
-  const activePlayer = getActivePlayer(state);
+  const viewer = getViewerPlayer(state);
 
   if (ui.activeModal === 'lobby') {
     dom.modalRoot.classList.remove('hidden');
@@ -1816,7 +2349,7 @@ function renderModal() {
     return;
   }
 
-  if (state.awaitingHandoff) {
+  if (mode !== 'online' && state.awaitingHandoff) {
     dom.modalRoot.classList.remove('hidden');
     renderHandoffCurtain();
     return;
@@ -1828,24 +2361,24 @@ function renderModal() {
     return;
   }
 
-  if (ui.activeModal === 'trade' && activePlayer) {
+  if (ui.activeModal === 'trade' && viewer) {
     dom.modalRoot.classList.remove('hidden');
     renderTradeModal(
       dom.modalRoot,
       state,
-      { viewerPlayerId: activePlayer.id },
+      { viewerPlayerId: viewer.id },
       {
         onProposeTrade: (offer) => {
-          const res = proposeTrade(state, offer);
-          if (res.ok) {
+          const res = dispatchGameAction({ type: 'PROPOSE_TRADE', offer });
+          if (res.ok && !res.pending) {
             renderTopBar();
             renderChroniclePanel();
           }
           return res;
         },
         onRespondTrade: (tradeId, accept) => {
-          const res = respondToTrade(state, tradeId, accept);
-          if (res.ok) {
+          const res = dispatchGameAction({ type: 'RESPOND_TRADE', tradeId, accept });
+          if (res.ok && !res.pending) {
             renderTopBar();
             renderBoard();
             renderHand();
@@ -1865,16 +2398,16 @@ function renderModal() {
     return;
   }
 
-  if (ui.activeModal === 'skill' && activePlayer) {
+  if (ui.activeModal === 'skill' && viewer) {
     dom.modalRoot.classList.remove('hidden');
     renderSkillTreeModal(
       dom.modalRoot,
       state,
-      { viewerPlayerId: activePlayer.id },
+      { viewerPlayerId: viewer.id },
       {
         onUnlockSkill: (branchId) => {
-          const res = unlockSkillTier(state, activePlayer.id, branchId);
-          if (res.ok) {
+          const res = dispatchGameAction({ type: 'UNLOCK_SKILL', branchId });
+          if (res.ok && !res.pending) {
             renderAll();
           }
           return res;
