@@ -241,6 +241,15 @@
 
 ---
 
+## Wave 10 — Free Cloud Hosting on Cloudflare
+
+### T-030 — Cloudflare Worker + Durable Object Deployment Adapter
+* **Owner Files:** `worker/index.js`, `worker/roomManager.js` (or a shared refactor of `server/roomManager.js` with no `node:` imports), `cloudflare.config.ts` (or the config format `cf` generates), `.assetsignore`, `package.json` scripts
+* **Scope:** Host the static frontend (`index.html`, `src/`) via Workers Static Assets and run the existing room protocol (`ARCHITECTURE.md` Section 4, `/ws`) inside a Durable Object so the unchanged browser client works on `*.workers.dev`. Keep the Node `server/` path working for local dev and tests.
+* **Known v1 limitation:** One global "lobby" Durable Object holds all rooms in memory (fine for low traffic; rooms reset if the object is evicted). Follow-up: shard one Durable Object per room code and persist room state to SQLite storage.
+
+---
+
 ## Completed & Future Backlog
 
 * **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
