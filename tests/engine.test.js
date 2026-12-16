@@ -33,12 +33,32 @@ import {
 
 import {
   START_YEAR,
+  bombardHex,
+  buildCity,
+  buildEdgeWall,
+  buildOutpost,
+  canScoutHex,
+  claimCapitalTithe,
   confirmCapitalRanks,
   createInitialState,
+  createIntelSnapshot,
   draftScoutHex,
+  endPlayerTurn,
   getActivePlayer,
+  getTotalUnits,
+  getValidMarchTargets,
+  hasLiveVision,
+  marchArmy,
+  merchantExchange,
+  proposeTrade,
+  recruitUnit,
   resolveSimultaneousCapitals,
+  respondToTrade,
+  sendScoutBird,
+  setLiveSpy,
+  startYearRollAndHarvest,
   toggleCapitalRank,
+  unlockSkillTier,
 } from '../src/engine/gameEngine.js';
 
 // ---------------------------------------------------------------------------
@@ -374,6 +394,423 @@ test('Turn 0 Draft: simultaneous resolution enforces >= 2 hex spacing, Outpost C
       );
     }
   }
+});
+
+// ---------------------------------------------------------------------------
+// Deterministic Helpers for Active-Play Tests
+// ---------------------------------------------------------------------------
+
+function withMockedRandom(sequence, fn) {
+  const orig = Math.random;
+  let idx = 0;
+  Math.random = () => {
+    const val = sequence[Math.min(idx, sequence.length - 1)];
+    idx += 1;
+    return val;
+  };
+  try {
+    return fn();
+  } finally {
+    Math.random = orig;
+  }
+}
+
+function createPlayingState(playerCount = 2, capitalCoords = [hexKey(-2, 0), hexKey(2, 0)]) {
+  const state = createInitialState(playerCount);
+  state.phase = 'playing';
+  state.activePlayerIndex = 0;
+
+  for (let i = 0; i < playerCount; i++) {
+    const p = state.players[i];
+    const capId = capitalCoords[i];
+    const capTile = state.tiles[capId];
+    capTile.relic = null;
+    capTile.resource = 'food';
+    capTile.diceNumber = 7;
+    capTile.ownerId = p.id;
+    capTile.building = 'outpost';
+    capTile.isCapital = true;
+    capTile.unitOwnerId = p.id;
+    capTile.units = { infantry: 2, archers: 0, cavalry: 0, siege: 0 };
+    p.capitalHexId = capId;
+    p.intelCards[capId] = createIntelSnapshot(capTile, state.year);
+  }
+  return state;
+}
+
+// ---------------------------------------------------------------------------
+// 5. Economy & Settlements Tests
+// ---------------------------------------------------------------------------
+
+test('Economy: Annual Capital Tithe and 3:1 Royal Merchant exchange', () => {
+  const state = createPlayingState(2);
+  const p1 = state.players[0];
+
+  // Tithe: +1 chosen resource once per year
+  const beforeStone = p1.resources.stone;
+  assertEq(claimCapitalTithe(state, p1.id, 'stone').ok, true, 'claim stone tithe');
+  assertEq(p1.resources.stone, beforeStone + 1, 'stone incremented by 1');
+  assertEq(p1.tithePending, false, 'tithePending cleared');
+  assertEq(claimCapitalTithe(state, p1.id, 'food').ok, false, 'cannot claim tithe twice in same year');
+  assertEq(claimCapitalTithe(state, p1.id, 'gold').ok, false, 'invalid resource rejected');
+
+  // Advance full round so Year wraps and tithePending resets
+  assertEq(endPlayerTurn(state).wrappedYear, false, 'p1 -> p2 does not wrap year');
+  assertEq(endPlayerTurn(state).wrappedYear, true, 'p2 -> p1 wraps year');
+  assertEq(state.year, START_YEAR + 1, 'year incremented');
+  assertEq(p1.tithePending, true, 'tithePending reset on new year');
+
+  // Royal Merchant 3:1 exchange
+  p1.resources = { food: 4, wood: 2, stone: 0 };
+  assertEq(merchantExchange(state, p1.id, 'food', 'food').ok, false, 'same resource rejected');
+  assertEq(merchantExchange(state, p1.id, 'wood', 'stone').ok, false, '<3 wood rejected');
+  assertEq(merchantExchange(state, p1.id, 'food', 'stone').ok, true, '3 food -> 1 stone');
+  assertEq(p1.resources.food, 1, 'food deducted by 3');
+  assertEq(p1.resources.stone, 1, 'stone gained 1');
+});
+
+test('Economy & Settlements: Outpost (+1) vs City (+2), Capital upgrade, and disconnected bird-scout block', () => {
+  const state = createPlayingState(2);
+  const p1 = state.players[0];
+  const capId = p1.capitalHexId;
+  const capTile = state.tiles[capId];
+  const adjId = hexKey(-1, 0);
+  const adjTile = state.tiles[adjId];
+  adjTile.resource = 'wood';
+  adjTile.diceNumber = 7;
+
+  // Give P1 an IntelCard for adjId and build an Outpost there
+  p1.intelCards[adjId] = createIntelSnapshot(adjTile, state.year);
+  p1.resources = { food: 5, wood: 5, stone: 5 };
+  assertEq(buildOutpost(state, p1.id, adjId).ok, true, 'build adjacent outpost');
+  assertEq(adjTile.ownerId, p1.id, 'outpost owner set');
+  assertEq(adjTile.building, 'outpost', 'outpost building set');
+
+  // Roll 7 (d1=3, d2=4 -> random 0.4, 0.55 => floor(2.4)+1=3, floor(3.3)+1=4 => sum 7)
+  const foodBefore = p1.resources.food;
+  const woodBefore = p1.resources.wood;
+  withMockedRandom([0.4, 0.55], () => {
+    const res = startYearRollAndHarvest(state);
+    assertEq(res.roll.sum, 7, 'mocked roll is 7');
+  });
+  assertEq(p1.resources.food, foodBefore + 1, 'Capital Outpost yields +1 food');
+  assertEq(p1.resources.wood, woodBefore + 1, 'Outpost yields +1 wood');
+
+  // Upgrade Capital from Outpost -> City (requires Construction T2)
+  assertEq(buildCity(state, p1.id, capId).ok, false, 'cannot upgrade to City without Construction T2');
+  p1.skills.construction = 2;
+  p1.resources = { food: 2, wood: 4, stone: 4 };
+  assertEq(buildCity(state, p1.id, capId).ok, true, 'upgrade Capital to City');
+  assertEq(capTile.building, 'city', 'Capital building is now city');
+  assertEq(capTile.isCapital, true, 'Capital retains isCapital=true');
+  assertEq(buildCity(state, p1.id, adjId).ok, true, 'upgrade adjacent Outpost to City');
+  assertEq(adjTile.building, 'city', 'adjacent building is now city');
+
+  // Roll 7 again: both Cities yield +2
+  const foodBeforeCity = p1.resources.food;
+  const woodBeforeCity = p1.resources.wood;
+  withMockedRandom([0.4, 0.55], () => {
+    const res = startYearRollAndHarvest(state);
+    assertEq(res.roll.sum, 7, 'mocked roll is 7');
+  });
+  assertEq(p1.resources.food, foodBeforeCity + 2, 'Capital City yields +2 food');
+  assertEq(p1.resources.wood, woodBeforeCity + 2, 'Outpost->City yields +2 wood');
+
+  // Disconnected Bird-Scouted hex cannot build an Outpost
+  const distantId = hexKey(0, 2);
+  p1.skills.scouting = 1;
+  p1.resources = { food: 10, wood: 10, stone: 10 };
+  assertEq(sendScoutBird(state, p1.id, distantId).ok, true, 'bird scout distant hex');
+  assert(Boolean(p1.intelCards[distantId]), 'intel card received for distant hex');
+  const buildDisconnected = buildOutpost(state, p1.id, distantId);
+  assertEq(buildDisconnected.ok, false, 'cannot build Outpost on disconnected bird-scouted hex');
+});
+
+// ---------------------------------------------------------------------------
+// 6. 3x3 Scouting & Vision Tests
+// ---------------------------------------------------------------------------
+
+test('Scouting & Vision: On-Foot (T0), Scout Bird (T1), Wide Sweep triangle (T2), Live Spy (T3), and Watchtowers (Construction T3)', () => {
+  const state = createPlayingState(2, [hexKey(-2, 0), hexKey(2, 0)]);
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+  p1.resources = { food: 20, wood: 20, stone: 20 };
+
+  // Turn 1 On-Foot adjacent scouting (distance 1 -> 1 Food)
+  const adjHex = hexKey(-1, 0);
+  const footCheck = canScoutHex(state, p1.id, adjHex);
+  assertEq(footCheck.ok, true, 'can scout adjacent hex on foot');
+  assertEq(footCheck.mode, 'foot', 'adjacent scout mode is foot');
+  assertEq(footCheck.cost, 1, 'adjacent scout costs 1 food');
+  const footRes = sendScoutBird(state, p1.id, adjHex);
+  assertEq(footRes.ok, true, 'on-foot scout succeeds');
+  assertEq(footRes.revealedIds.length, 1, 'on-foot reveals 1 hex');
+  assertEq(p1.intelCards[adjHex].observedYear, state.year, 'intel card year stamped');
+
+  // Distance > 1 blocked without Scouting T1
+  const dist2Hex = hexKey(0, 0);
+  assertEq(canScoutHex(state, p1.id, dist2Hex).ok, false, 'distance 2 blocked without Scouting T1');
+
+  // Unlock Scouting T1 -> Bird Scouting works for distance > 1 (cost = 1 + (dist - 1) = dist)
+  assertEq(unlockSkillTier(state, p1.id, 'scouting').ok, true, 'unlock Scouting T1');
+  const birdCheck = canScoutHex(state, p1.id, dist2Hex);
+  assertEq(birdCheck.ok, true, 'bird scout allowed at dist 2');
+  assertEq(birdCheck.mode, 'bird', 'mode is bird');
+  assertEq(birdCheck.cost, 2, 'dist 2 costs 2 food');
+  const birdRes = sendScoutBird(state, p1.id, dist2Hex);
+  assertEq(birdRes.ok, true, 'bird scout succeeds');
+  assertEq(birdRes.revealedIds.length, 1, 'T1 bird scout reveals 1 hex');
+
+  // Unlock Scouting T2 -> Wide Sweep reveals 3-hex vertex triangle
+  assertEq(unlockSkillTier(state, p1.id, 'scouting').ok, true, 'unlock Scouting T2');
+  const sweepTarget = hexKey(1, -1);
+  const sweepRes = sendScoutBird(state, p1.id, sweepTarget);
+  assertEq(sweepRes.ok, true, 'Wide Sweep succeeds');
+  assertEq(sweepRes.revealedIds.length, 3, 'Wide Sweep reveals 3 hexes');
+  const [tA, tB, tC] = sweepRes.revealedIds.map((id) => state.tiles[id]);
+  assertEq(hexDistance(tA, tB), 1, 'Wide Sweep A-B adjacent');
+  assertEq(hexDistance(tA, tC), 1, 'Wide Sweep A-C adjacent');
+  assertEq(hexDistance(tB, tC), 1, 'Wide Sweep B-C adjacent');
+  for (const id of sweepRes.revealedIds) {
+    assertEq(p1.intelCards[id].observedYear, state.year, `Wide Sweep stamped ${id}`);
+  }
+
+  // Unlock Scouting T3 -> Live Spy grants live vision + auto-refreshes each Year
+  const p2CapId = p2.capitalHexId;
+  assertEq(setLiveSpy(state, p1.id, p2CapId).ok, false, 'Live Spy blocked before Scouting T3');
+  assertEq(unlockSkillTier(state, p1.id, 'scouting').ok, true, 'unlock Scouting T3');
+  assertEq(setLiveSpy(state, p1.id, p2CapId).ok, true, 'set Live Spy on enemy Capital');
+  assertEq(hasLiveVision(state, p1.id, p2CapId), true, 'Live Spy provides live vision');
+
+  // Enemy recruits a unit on their Capital, then Year wraps -> Live Spy intel auto-refreshes!
+  p2.resources.food = 10;
+  assertEq(recruitUnit(state, p2.id, p2CapId, 'infantry').ok, true, 'p2 recruits infantry');
+  endPlayerTurn(state);
+  endPlayerTurn(state);
+  assertEq(state.year, START_YEAR + 1, 'year advanced');
+  assertEq(p1.intelCards[p2CapId].observedYear, START_YEAR + 1, 'Live Spy auto-refreshed observedYear');
+  assertEq(p1.intelCards[p2CapId].units.infantry, 3, 'Live Spy sees updated enemy garrison');
+
+  // Construction T3 Watchtowers: grants live vision & auto-refreshes all hexes adjacent to owned tiles
+  const watchTarget = hexKey(-2, 1); // adjacent to p1 capital (-2, 0)
+  assertEq(hasLiveVision(state, p1.id, watchTarget), false, 'no live vision before Watchtowers');
+  p1.resources = { food: 20, wood: 20, stone: 20 };
+  assertEq(unlockSkillTier(state, p1.id, 'construction').ok, true, 'unlock Construction T1');
+  assertEq(unlockSkillTier(state, p1.id, 'construction').ok, true, 'unlock Construction T2');
+  assertEq(unlockSkillTier(state, p1.id, 'construction').ok, true, 'unlock Construction T3 Watchtowers');
+  assertEq(hasLiveVision(state, p1.id, watchTarget), true, 'Watchtowers grants live vision on adjacent hex');
+  assertEq(p1.intelCards[watchTarget].observedYear, state.year, 'Watchtowers immediately refreshed adjacent intel');
+});
+
+// ---------------------------------------------------------------------------
+// 7. No Auto-Claim, Hard-Block 6-Side Walls, Archers & Siege Tests
+// ---------------------------------------------------------------------------
+
+test('Combat & Movement: marching into neutral hex occupies WITHOUT auto-claiming or harvesting', () => {
+  const state = createPlayingState(2, [hexKey(-2, 0), hexKey(2, 0)]);
+  const p1 = state.players[0];
+  const neutralId = hexKey(-1, 0);
+  const neutralTile = state.tiles[neutralId];
+  neutralTile.resource = 'stone';
+  neutralTile.diceNumber = 7;
+
+  const marchRes = marchArmy(state, p1.id, p1.capitalHexId, neutralId);
+  assertEq(marchRes.ok, true, 'march into neutral hex succeeds');
+  assertEq(marchRes.outcome, 'occupy', 'outcome is occupy');
+  assertEq(neutralTile.unitOwnerId, p1.id, 'unitOwnerId set to p1');
+  assertEq(neutralTile.units.infantry, 2, 'infantry moved to neutral hex');
+  assertEq(neutralTile.ownerId, null, 'neutral hex ownerId remains null (no auto-claim)');
+  assertEq(neutralTile.building, null, 'neutral hex building remains null');
+
+  // Verify occupied neutral hex does NOT harvest on matching dice roll
+  const stoneBefore = p1.resources.stone;
+  withMockedRandom([0.4, 0.55], () => {
+    const res = startYearRollAndHarvest(state);
+    assertEq(res.roll.sum, 7, 'mocked roll is 7');
+  });
+  assertEq(p1.resources.stone, stoneBefore, 'occupied neutral hex without Outpost yields 0 stone');
+});
+
+test('Combat & Walls: 6-side Stone Wall hard-blocks Infantry & Cavalry (1-hex and 2-hex), while Archers bombard over walls and Siege breaches', () => {
+  // Place P1 Capital at (-1, 0) and P2 Capital at (1, 0), with neutral (0, 0) between them
+  const state = createPlayingState(2, [hexKey(-1, 0), hexKey(1, 0)]);
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+  const p1CapId = hexKey(-1, 0);
+  const midId = hexKey(0, 0);
+  const p2CapId = hexKey(1, 0);
+  const p2Cap = state.tiles[p2CapId];
+
+  // Give P2 Construction T1 and build a West wall (dir index 3: W, facing (0,0)) on P2's Capital
+  p2.skills.construction = 1;
+  p2.resources.stone = 5;
+  const dirMidToP2 = getDirectionIndex(state.tiles[midId], p2Cap);
+  const oppWallEdge = oppositeDirection(dirMidToP2); // W edge on P2 Capital
+  assertEq(buildEdgeWall(state, p2.id, p2CapId, oppWallEdge).ok, true, 'build W wall on P2 Capital');
+  assertEq(p2Cap.walls[oppWallEdge], true, 'W wall is active');
+
+  // 1) Cavalry 2-hex march from (-1, 0) through (0, 0) into walled (1, 0) is hard-blocked!
+  p1.skills.warfare = 3;
+  p1.resources = { food: 20, wood: 20, stone: 20 };
+  assertEq(recruitUnit(state, p1.id, p1CapId, 'cavalry').ok, true, 'recruit Cavalry');
+
+  const targetsFromCap = getValidMarchTargets(state, p1.id, p1CapId);
+  assert(!targetsFromCap.moveTargets.includes(p2CapId), '2-hex Cavalry target excludes walled P2 Capital');
+  assertEq(marchArmy(state, p1.id, p1CapId, p2CapId).ok, false, '2-hex Cavalry march hard-blocked by wall');
+
+  // Confirm Cavalry 2-hex march DOES work to an unwalled hex 2 steps away (e.g. (1, -1))
+  const unwalledDist2 = hexKey(1, -1);
+  assert(targetsFromCap.moveTargets.includes(unwalledDist2), '2-hex Cavalry can reach unwalled hex');
+
+  // 2) Move Infantry + Cavalry + Archers onto adjacent hex (0, 0)
+  assertEq(recruitUnit(state, p1.id, p1CapId, 'archers').ok, true, 'recruit Archer');
+  assertEq(recruitUnit(state, p1.id, p1CapId, 'archers').ok, true, 'recruit 2nd Archer');
+  assertEq(marchArmy(state, p1.id, p1CapId, midId).ok, true, 'march army to adjacent mid hex');
+  state.tiles[midId].movedThisYear = false; // reset move flag to test 1-hex assault against wall
+
+  const targetsFromMid = getValidMarchTargets(state, p1.id, midId);
+  assert(!targetsFromMid.moveTargets.includes(p2CapId), '1-hex Infantry/Cavalry hard-blocked by wall');
+  assertEq(marchArmy(state, p1.id, midId, p2CapId).ok, false, '1-hex march without Siege blocked by wall');
+
+  // 3) Archers bombard OVER the Stone Wall from 1 hex away!
+  assert(targetsFromMid.bombardTargets.includes(p2CapId), 'Archers can bombard walled P2 Capital');
+  const defBeforeBombard = getTotalUnits(p2Cap.units);
+  // Attacker rolls 6+6=12 (+4 archers = 16), Defender rolls 1+1=2 (+2 garrison = 4) -> hit for 2 losses
+  const bombardRes = withMockedRandom([0.99, 0.99, 0.0, 0.0], () =>
+    bombardHex(state, p1.id, midId, p2CapId)
+  );
+  assertEq(bombardRes.ok, true, 'Archer bombardment succeeds over wall');
+  assertEq(bombardRes.hit, true, 'Archer volley hit');
+  assert(bombardRes.losses > 0, 'Archer volley dealt unit losses');
+  assert(getTotalUnits(p2Cap.units) < defBeforeBombard, 'Defender garrison reduced');
+  assertEq(p2Cap.walls[oppWallEdge], true, 'Wall itself stays intact after archery');
+
+  // 4) Siege Machine assaults through the walled edge and destroys the wall!
+  state.tiles[midId].units.siege = 1;
+  p2Cap.units = { infantry: 1, archers: 0, cavalry: 0, siege: 0 };
+  p2Cap.unitOwnerId = p2.id;
+
+  const targetsWithSiege = getValidMarchTargets(state, p1.id, midId);
+  assert(targetsWithSiege.moveTargets.includes(p2CapId), 'Siege unlocks marching into walled P2 Capital');
+
+  // Attacker rolls 6+6=12, Defender rolls 1+1=2 -> decisive breach & victory
+  const siegeRes = withMockedRandom([0.99, 0.99, 0.0, 0.0], () =>
+    marchArmy(state, p1.id, midId, p2CapId)
+  );
+  assertEq(siegeRes.ok, true, 'Siege assault succeeds');
+  assertEq(siegeRes.wallBreached, true, 'Siege reports wallBreached=true');
+  assertEq(p2Cap.walls[oppWallEdge], false, 'Stone Wall edge was destroyed');
+});
+
+// ---------------------------------------------------------------------------
+// 8. Truthful Intel Trading & Capital Capture Elimination Tests
+// ---------------------------------------------------------------------------
+
+test('Trade: proposeTrade + respondToTrade atomically transfers resources & deep-cloned IntelCards', () => {
+  const state = createPlayingState(2, [hexKey(-2, 0), hexKey(2, 0)]);
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+
+  const targetHexId = hexKey(0, 0);
+  const targetTile = state.tiles[targetHexId];
+  targetTile.walls = [true, false, false, false, false, false];
+  targetTile.units = { infantry: 2, archers: 1, cavalry: 0, siege: 0 };
+  targetTile.unitOwnerId = p1.id;
+
+  p1.intelCards[targetHexId] = createIntelSnapshot(targetTile, state.year);
+  p1.resources = { food: 5, wood: 2, stone: 1 };
+  p2.resources = { food: 1, wood: 4, stone: 3 };
+
+  // Decline flow leaves everything untouched
+  const declProposal = proposeTrade(state, {
+    fromPlayerId: p1.id,
+    toPlayerId: p2.id,
+    offerIntelIds: [targetHexId],
+    offerResources: { food: 2, wood: 0, stone: 0 },
+    requestIntelIds: [],
+    requestResources: { food: 0, wood: 2, stone: 0 },
+  });
+  assertEq(declProposal.ok, true, 'propose trade for decline');
+  assertEq(respondToTrade(state, declProposal.trade.id, false).accepted, false, 'decline trade');
+  assertEq(p1.resources.food, 5, 'p1 food unchanged on decline');
+  assertEq(p2.intelCards[targetHexId], undefined, 'p2 did not receive intel on decline');
+
+  // Accept flow transfers resources + deep-cloned IntelCard snapshot
+  const accProposal = proposeTrade(state, {
+    fromPlayerId: p1.id,
+    toPlayerId: p2.id,
+    offerIntelIds: [targetHexId],
+    offerResources: { food: 2, wood: 0, stone: 0 },
+    requestIntelIds: [],
+    requestResources: { food: 0, wood: 2, stone: 1 },
+  });
+  assertEq(accProposal.ok, true, 'propose trade for accept');
+  const accRes = respondToTrade(state, accProposal.trade.id, true);
+  assertEq(accRes.ok, true, 'accept trade ok');
+  assertEq(accRes.accepted, true, 'accept trade accepted');
+
+  assertEq(p1.resources.food, 3, 'p1 gave 2 food');
+  assertEq(p1.resources.wood, 4, 'p1 received 2 wood');
+  assertEq(p1.resources.stone, 2, 'p1 received 1 stone');
+  assertEq(p2.resources.food, 3, 'p2 received 2 food');
+  assertEq(p2.resources.wood, 2, 'p2 gave 2 wood');
+  assertEq(p2.resources.stone, 2, 'p2 gave 1 stone');
+
+  const receivedCard = p2.intelCards[targetHexId];
+  assert(Boolean(receivedCard), 'p2 received IntelCard');
+  assertEq(receivedCard.walls[0], true, 'received walls snapshot matches');
+  assertEq(receivedCard.units.infantry, 2, 'received units.infantry matches');
+  assertEq(receivedCard.units.archers, 1, 'received units.archers matches');
+
+  // Deep-clone check: mutating live tile and sender's IntelCard must NOT mutate receiver's static snapshot!
+  targetTile.walls[0] = false;
+  targetTile.units.infantry = 9;
+  p1.intelCards[targetHexId].walls[0] = false;
+  p1.intelCards[targetHexId].units.infantry = 7;
+
+  assertEq(receivedCard.walls[0], true, 'receiver walls snapshot isolated from live/sender mutation');
+  assertEq(receivedCard.units.infantry, 2, 'receiver units snapshot isolated from live/sender mutation');
+});
+
+test('Victory & Elimination: capturing enemy Capital eliminates that House and triggers gameover', () => {
+  // Place P1 Capital at (0, 0) and P2 Capital directly adjacent at (1, 0)
+  const state = createPlayingState(2, [hexKey(0, 0), hexKey(1, 0)]);
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+  const p1CapId = hexKey(0, 0);
+  const p2CapId = hexKey(1, 0);
+
+  // Give P2 a secondary Outpost and a pending trade to verify cleanup on elimination
+  const p2OutpostId = hexKey(2, 0);
+  state.tiles[p2OutpostId].ownerId = p2.id;
+  state.tiles[p2OutpostId].building = 'outpost';
+  state.tiles[p2OutpostId].unitOwnerId = p2.id;
+  state.tiles[p2OutpostId].units.infantry = 1;
+  proposeTrade(state, {
+    fromPlayerId: p1.id,
+    toPlayerId: p2.id,
+    offerResources: { food: 1, wood: 0, stone: 0 },
+    requestResources: { food: 0, wood: 1, stone: 0 },
+  });
+  assertEq(state.pendingTrades.length, 1, '1 pending trade before elimination');
+
+  // Give P1 overwhelming force and march onto P2's Capital
+  state.tiles[p1CapId].units.infantry = 6;
+  const res = withMockedRandom([0.99, 0.99, 0.0, 0.0], () =>
+    marchArmy(state, p1.id, p1CapId, p2CapId)
+  );
+  assertEq(res.ok, true, 'capital assault ok');
+  assertEq(res.outcome, 'victory', 'capital assault victory');
+
+  assertEq(p2.eliminated, true, 'p2 eliminated');
+  assertEq(p2.capitalHexId, null, 'p2 capitalHexId cleared');
+  assertEq(state.tiles[p2CapId].ownerId, p1.id, 'p1 captured former enemy Capital hex');
+  assertEq(state.tiles[p2CapId].isCapital, false, 'captured Capital is no longer a Capital');
+  assertEq(state.tiles[p2OutpostId].ownerId, null, 'eliminated house remaining outpost neutralized');
+  assertEq(state.tiles[p2OutpostId].unitOwnerId, null, 'eliminated house remaining units cleared');
+  assertEq(state.pendingTrades.length, 0, 'pending trades involving eliminated house cancelled');
+  assertEq(state.phase, 'gameover', 'Last One Standing triggers gameover');
+  assertEq(state.winnerId, p1.id, 'p1 declared winner');
 });
 
 // ---------------------------------------------------------------------------
