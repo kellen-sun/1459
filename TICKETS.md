@@ -241,6 +241,18 @@
 
 ---
 
+## Wave 10 — Cloudflare Workers + Durable Objects Free-Tier Deployment
+
+### T-030 — Cloudflare Worker & SQLite Durable Object Room Adapter
+* **Owner Files:** `src/net/client.js`, `cloudflare/worker.js`, `cloudflare/gameRoom.js`, `wrangler.jsonc`, `scripts/prepare-assets.mjs`, `package.json`
+* **Scope (small functional commits on `feat/t030-cloudflare-deploy`):**
+  1. Update `src/net/client.js` to append `?room=<CODE>` on `/ws` URLs (generating a 4-letter code on `createRoom` if not provided) while remaining 100% compatible with local Node `server/server.js`.
+  2. Implement `cloudflare/gameRoom.js` (`GameRoom extends DurableObject` using SQLite-backed storage + WebSocket Hibernation API, importing our exact `src/engine/gameEngine.js` & `src/engine/protocol.js` with zero rule duplication!).
+  3. Implement `cloudflare/worker.js` routing `/ws?room=XXXX` to `env.GAME_ROOMS.getByName(roomCode)` and serving static assets (`index.html`, `src/**`) from `dist-public/` via Workers Static Assets (`wrangler.jsonc` + `scripts/prepare-assets.mjs`).
+  4. Verify all 34 existing tests (`engine`, `protocol`, `multiplayer`) still pass 100%.
+
+---
+
 ## Completed & Future Backlog
 
 * **T-008 — Turn 0 Ranked Simultaneous Blind Pick (`DONE` — commit `df65b7f`, merged `41bde3e`):** Replaced sequential Capital placement with Ranked Simultaneous Blind Pick (`draft_rank`), enforcing ≥2-hex spacing without turn-order leaks.
