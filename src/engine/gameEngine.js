@@ -64,12 +64,14 @@ export function createInitialState(playerCount = 4) {
     },
     relicsClaimed: [],
     draftScoutedIds: [],
+    draftRankedIds: [],
+    draftResultNote: null,
     intelCards: {}, // hexId -> IntelCard (static snapshot)
   }));
 
   return {
     year: START_YEAR,
-    phase: 'draft_scout', // 'draft_scout' | 'draft_capital' | 'playing' | 'gameover'
+    phase: 'draft_scout', // 'draft_scout' | 'draft_rank' | 'playing' | 'gameover'
     players,
     activePlayerIndex: 0,
     awaitingHandoff: false, // First player starts immediately; switches on turn change
@@ -81,7 +83,7 @@ export function createInitialState(playerCount = 4) {
     log: [
       {
         year: START_YEAR,
-        text: `Anno Domini ${START_YEAR}. ${count} Houses embark into the shrouded frontier. Draft Phase: Scout 5 hexes, then choose 1 for your Capital.`,
+        text: `Anno Domini ${START_YEAR}. ${count} Houses embark into the shrouded frontier. Draft Phase: Scout 5 hexes, then secretly rank your top 3 Capital choices.`,
       },
     ],
   };
@@ -134,29 +136,8 @@ export function getScoutCost(state, playerId, targetHexId) {
   return Math.max(1, 1 + Math.max(0, dist - 1 - penaltyReduction));
 }
 
-/**
- * Checks whether a hex is valid for placing a Capital (≥ 2 hexes from any existing Capital).
- */
-export function isValidCapitalPlacement(state, player, hexId) {
-  if (!player.draftScoutedIds.includes(hexId)) return false;
-  const target = state.tiles[hexId];
-  if (!target || target.ownerId) return false;
-  const existingCapitals = state.players
-    .filter((p) => p.capitalHexId)
-    .map((p) => state.tiles[p.capitalHexId]);
-
-  // Check if ≥2 hexes away from all placed Capitals
-  const violatesSpacing = existingCapitals.some((cap) => hexDistance(cap, target) < 2);
-  if (!violatesSpacing) return true;
-
-  // Fallback: if ALL of this player's 5 scouted hexes violate spacing, allow any unoccupied one
-  const hasAnyValid = player.draftScoutedIds.some((id) => {
-    const t = state.tiles[id];
-    if (!t || t.ownerId) return false;
-    return !existingCapitals.some((cap) => hexDistance(cap, t) < 2);
-  });
-  return !hasAnyValid;
-}
+const DRAFT_RANK_COSTS = [0, 2, 5, 30, 40];
+const DRAFT_ORDINALS = ['1st', '2nd', '3rd', '4th', '5th'];
 
 /**
  * Turn 0 Draft: Scout a hex (up to 5).
@@ -177,51 +158,144 @@ export function draftScoutHex(state, hexId) {
   player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
 
   if (player.draftScoutedIds.length === 5) {
-    state.phase = 'draft_capital';
+    state.phase = 'draft_rank';
   }
   return { ok: true };
 }
 
 /**
- * Turn 0 Draft: Pick 1 of the 5 scouted hexes as starting Capital City.
+ * Turn 0 Draft: Toggle a scouted hex in the active player's top-3 Capital ranking.
  */
-export function draftPickCapital(state, hexId) {
-  if (state.phase !== 'draft_capital') return { ok: false, error: 'Not in capital pick phase.' };
+export function toggleCapitalRank(state, hexId) {
+  if (state.phase !== 'draft_rank') {
+    return { ok: false, error: 'Not in capital ranking phase.' };
+  }
   const player = getActivePlayer(state);
   if (!player.draftScoutedIds.includes(hexId)) {
-    return { ok: false, error: 'Choose one of your 5 scouted hexes.' };
-  }
-  if (!isValidCapitalPlacement(state, player, hexId)) {
-    return {
-      ok: false,
-      error: 'Too close to another Capital (must be at least 2 hexes apart). Choose another scouted hex.',
-    };
+    return { ok: false, error: 'Choose one of your 5 scouted hexes to rank.' };
   }
 
-  const tile = state.tiles[hexId];
-  tile.ownerId = player.id;
-  tile.building = 'capital';
-  tile.army = 2;
-  player.capitalHexId = hexId;
-  player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
+  const existingIdx = player.draftRankedIds.indexOf(hexId);
+  if (existingIdx !== -1) {
+    player.draftRankedIds.splice(existingIdx, 1);
+    return { ok: true, rankedIds: [...player.draftRankedIds] };
+  }
 
-  // If the starting capital happens to sit on a Relic, claim it!
-  claimRelicIfPresent(state, player, tile);
+  if (player.draftRankedIds.length < 3) {
+    player.draftRankedIds.push(hexId);
+    return { ok: true, rankedIds: [...player.draftRankedIds] };
+  }
 
-  addLog(state, `${player.name} established their Capital in the fog.`);
+  return { ok: false, error: 'Already ranked 3 hexes. Click a ranked hex to change it.' };
+}
 
-  // Advance to next player's draft or begin Year 1426 main game
+/**
+ * Turn 0 Draft: Confirm the active player's 3 ranked Capital choices.
+ * Advances to the next player's draft, or resolves all Capitals simultaneously after the last player.
+ */
+export function confirmCapitalRanks(state) {
+  if (state.phase !== 'draft_rank') {
+    return { ok: false, error: 'Not in capital ranking phase.' };
+  }
+  const player = getActivePlayer(state);
+  if (player.draftRankedIds.length !== 3) {
+    return { ok: false, error: 'Rank 3 of your 5 scouted hexes before confirming.' };
+  }
+
   if (state.activePlayerIndex < state.players.length - 1) {
     state.activePlayerIndex += 1;
     state.phase = 'draft_scout';
     if (state.privacyCurtainEnabled) state.awaitingHandoff = true;
   } else {
+    resolveSimultaneousCapitals(state);
     state.activePlayerIndex = 0;
     state.phase = 'playing';
     if (state.privacyCurtainEnabled) state.awaitingHandoff = true;
     startYearRollAndHarvest(state);
   }
   return { ok: true };
+}
+
+/**
+ * Simultaneously resolves starting Capitals for all players from their secret preference lists,
+ * enforcing >= 2 hex spacing wherever possible while minimizing preference cost.
+ */
+export function resolveSimultaneousCapitals(state) {
+  const players = state.players;
+  const prefLists = players.map((p) => {
+    const ranked = p.draftRankedIds.slice(0, 3);
+    const fallback = p.draftScoutedIds.filter((id) => !ranked.includes(id));
+    return [...ranked, ...fallback];
+  });
+
+  let bestSpaced = null;
+  let bestDistinct = null;
+  const current = [];
+
+  function search(playerIdx, costSoFar) {
+    if (playerIdx === players.length) {
+      let allSpaced = true;
+      for (let i = 0; i < current.length; i++) {
+        const tileA = state.tiles[current[i].hexId];
+        for (let j = i + 1; j < current.length; j++) {
+          const tileB = state.tiles[current[j].hexId];
+          const dist = hexDistance(tileA, tileB);
+          if (dist === 0) return; // Never place two Capitals on the exact same hex
+          if (dist < 2) allSpaced = false;
+        }
+      }
+
+      const score = costSoFar + Math.random() * 0.01;
+      if (allSpaced) {
+        if (!bestSpaced || score < bestSpaced.score) {
+          bestSpaced = { score, assignment: current.map((c) => ({ ...c })) };
+        }
+      }
+      if (!bestDistinct || score < bestDistinct.score) {
+        bestDistinct = { score, assignment: current.map((c) => ({ ...c })) };
+      }
+      return;
+    }
+
+    const prefs = prefLists[playerIdx];
+    for (let rankIdx = 0; rankIdx < prefs.length; rankIdx++) {
+      const hexId = prefs[rankIdx];
+      if (!state.tiles[hexId]) continue;
+      current.push({ hexId, rankIdx });
+      search(playerIdx + 1, costSoFar + (DRAFT_RANK_COSTS[rankIdx] ?? 50));
+      current.pop();
+    }
+  }
+
+  search(0, 0);
+
+  const chosen = (bestSpaced || bestDistinct)?.assignment || [];
+
+  for (let i = 0; i < players.length; i++) {
+    const player = players[i];
+    const pick = chosen[i];
+    if (!pick) continue;
+
+    const tile = state.tiles[pick.hexId];
+    tile.ownerId = player.id;
+    tile.building = 'capital';
+    tile.army = 2;
+    player.capitalHexId = pick.hexId;
+    player.intelCards[pick.hexId] = createIntelSnapshot(tile, state.year);
+    claimRelicIfPresent(state, player, tile);
+
+    if (pick.rankIdx === 0) {
+      player.draftResultNote = `Your 1st choice (${tile.label}) was uncontested — your Capital stands there!`;
+    } else {
+      const ordinal = DRAFT_ORDINALS[pick.rankIdx] || `${pick.rankIdx + 1}th`;
+      player.draftResultNote = `Your higher Capital choice was contested nearby — your Capital was founded at your ${ordinal} choice (${tile.label}).`;
+    }
+  }
+
+  addLog(
+    state,
+    `All Houses simultaneously founded their Capitals across the shrouded frontier. Year ${state.year} begins!`
+  );
 }
 
 /**

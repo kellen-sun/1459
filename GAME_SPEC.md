@@ -39,14 +39,14 @@
 
 ---
 
-## 3. Turn 0 Draft ("Scout 5, Pick 1")
+## 3. Turn 0 Draft ("Scout 5, Rank Top 3 — Simultaneous Blind Pick")
 
-1. Every player privately clicks **5 hexes** on the shrouded 61-hex map to scout them, receiving 5 **Year 1426** Hex Intel Cards.
-2. Each player then chooses **1 of their 5 scouted hexes** as their **Capital City** (starting with a small garrison army and initial stockpile).
-3. **2-Hex Spacing Rule & Open Design Note:**
-   * Capitals must be at least **2 hexes apart** (no adjacent starting Capitals).
-   * *v1 Implementation:* Players pick in order (or simultaneous blind pick with automatic conflict resolution enforcing ≥2 hex spacing).
-   * *Future Design Refinement:* Because sequential hidden placement can leak partial info if a hex is blocked by a rival's proximity, we will playtest and refine the exact Turn 0 conflict/draft mechanic after testing how it feels in practice.
+1. Every player privately clicks **5 hexes** on the shrouded 61-hex map to scout them, receiving 5 **Year 1459** Hex Intel Cards.
+2. Each player then **secretly ranks their top 3** of those 5 scouted hexes (`1st`, `2nd`, `3rd` priority) as Capital candidates and locks in their choices. The remaining 2 scouted hexes serve as automatic `4th` and `5th` emergency fallbacks.
+3. **Simultaneous Resolution & 2-Hex Spacing Rule (Zero Info Leakage):**
+   * No Capitals are placed during individual draft turns, eliminating turn-order probing and hidden-position leakage.
+   * Once the final House locks in its 3 ranks, the engine simultaneously resolves all Capitals across all valid combinations, enforcing **≥2 hex spacing** between every pair of Capitals while minimizing total preference cost (`1st: 0`, `2nd: 2`, `3rd: 5`, `4th: 30`, `5th: 40`, with fair random tie-breaking). If no combination satisfies ≥2 spacing, it falls back to any distinct-hex assignment.
+   * Each House receives a private **Turn 0 Capital Result** notice on Year 1459 indicating whether their 1st choice stood uncontested or whether a nearby conflict placed them at a lower-ranked choice, alongside one neutral public Chronicle announcement.
 
 ---
 

@@ -1,5 +1,5 @@
 import { axialToPixel, hexPolygonPoints } from '../engine/hex.js';
-import { getPlayerById, isValidCapitalPlacement } from '../engine/gameEngine.js';
+import { getPlayerById } from '../engine/gameEngine.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HEX_SIZE = 44;
@@ -100,23 +100,6 @@ function buildDefs() {
     })
   );
   defs.appendChild(stalePattern);
-
-  // Blocked draft capital diagonal hatch
-  const blockedPattern = svgEl('pattern', {
-    id: 'draft-blocked-pattern',
-    width: 8,
-    height: 8,
-    patternUnits: 'userSpaceOnUse',
-  });
-  blockedPattern.appendChild(
-    svgEl('path', {
-      d: 'M 0 8 L 8 0 M -2 2 L 2 -2 M 6 10 L 10 6',
-      stroke: '#8c2620',
-      'stroke-width': 1.2,
-      opacity: 0.35,
-    })
-  );
-  defs.appendChild(blockedPattern);
 
   return defs;
 }
@@ -650,44 +633,50 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
       renderFogHex(group, cx, cy, tile.label);
     }
 
-    // Draft Capital phase overlays on the viewer's 5 scouted hexes
+    // Draft Rank phase overlays on the viewer's 5 scouted hexes
     if (
-      state.phase === 'draft_capital' &&
+      state.phase === 'draft_rank' &&
       viewer &&
       viewer.draftScoutedIds &&
       viewer.draftScoutedIds.includes(tile.id)
     ) {
-      const valid = isValidCapitalPlacement(state, viewer, tile.id);
-      if (valid) {
+      const rankIdx = Array.isArray(viewer.draftRankedIds)
+        ? viewer.draftRankedIds.indexOf(tile.id)
+        : -1;
+
+      if (rankIdx !== -1) {
+        const rankStyles = [
+          { label: '1st', color: '#d4a238', textColor: '#1f140b' },
+          { label: '2nd', color: '#a8b2bd', textColor: '#1a2026' },
+          { label: '3rd', color: '#b57a4a', textColor: '#fff8ea' },
+        ];
+        const style = rankStyles[rankIdx] || rankStyles[2];
+
+        // Highlight border for ranked hex
         group.appendChild(
           svgEl('polygon', {
-            points: hexPolygonPoints(cx, cy, HEX_SIZE - 2.5),
-            fill: 'rgba(224, 176, 67, 0.14)',
-            stroke: '#e0b043',
-            'stroke-width': 3.2,
+            points: hexPolygonPoints(cx, cy, HEX_SIZE - 2.2),
+            fill: 'none',
+            stroke: style.color,
+            'stroke-width': 3.4,
             'stroke-linejoin': 'round',
             'pointer-events': 'none',
           })
         );
-      } else {
+
+        // Crisp rank badge pill at upper-left (clear of coordinate label & Relic star)
+        const badgeX = cx - 18;
+        const badgeY = cy - 15;
         group.appendChild(
-          svgEl('polygon', {
-            points: hexPolygonPoints(cx, cy, HEX_SIZE - 2),
-            fill: 'url(#draft-blocked-pattern)',
-            stroke: '#8c2620',
-            'stroke-width': 2.4,
-            'stroke-dasharray': '5 3',
-            'stroke-linejoin': 'round',
-            'pointer-events': 'none',
-          })
-        );
-        group.appendChild(
-          svgEl('circle', {
-            cx: cx + 22,
-            cy: cy + 16,
-            r: 8,
-            fill: '#8c2620',
-            stroke: '#fff6e5',
+          svgEl('rect', {
+            x: badgeX - 13,
+            y: badgeY - 8.5,
+            width: 26,
+            height: 17,
+            rx: 8,
+            ry: 8,
+            fill: style.color,
+            stroke: '#251c15',
             'stroke-width': 1.2,
             'pointer-events': 'none',
           })
@@ -696,17 +685,31 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
           svgEl(
             'text',
             {
-              x: cx + 22,
-              y: cy + 16.5,
+              x: badgeX,
+              y: badgeY + 0.5,
               'text-anchor': 'middle',
               'dominant-baseline': 'central',
-              'font-size': 10,
+              'font-family': 'Cinzel, Georgia, serif',
+              'font-size': 9.5,
               'font-weight': 800,
-              fill: '#fff6e5',
+              fill: style.textColor,
               'pointer-events': 'none',
             },
-            '✕'
+            style.label
           )
+        );
+      } else {
+        // Subtle dashed gold outline for eligible unranked scouted hexes
+        group.appendChild(
+          svgEl('polygon', {
+            points: hexPolygonPoints(cx, cy, HEX_SIZE - 2.5),
+            fill: 'rgba(224, 176, 67, 0.08)',
+            stroke: '#d4a238',
+            'stroke-width': 2.2,
+            'stroke-dasharray': '5 3',
+            'stroke-linejoin': 'round',
+            'pointer-events': 'none',
+          })
         );
       }
     }

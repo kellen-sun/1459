@@ -105,7 +105,7 @@
 
 ## Future Backlog (Post-v1 Playtest)
 
-* **T-008 — Turn 0 Hidden-Draft Spacing Refinement:** Redesign/playtest Turn 0 Capital overlap resolution so 2-hex spacing doesn't leak rival positions.
+* **T-008 — Turn 0 Hidden-Draft Spacing Refinement (`DONE`):** Replaced sequential Capital placement (`draft_capital`) with Ranked Simultaneous Blind Pick (`draft_rank`). Players scout 5 hexes, secretly rank their top 3 (`1st`/`2nd`/`3rd`) with gold/silver/bronze badges, and lock in; once all Houses confirm, Capitals resolve simultaneously enforcing ≥2 hex spacing (with distinct-hex fallback), delivering private per-player result notices and a single neutral Chronicle entry.
 * **T-009 — Online Multiplayer Backend:** Host `src/engine/` on a lightweight server (e.g., PartyKit / Cloudflare Workers) with real-time rooms and server-enforced fog of war.
 * **T-010 — Competitive Elo Rating & Achievements:** Persistent match history, Elo calculation, and milestone achievements.
 * **T-011 — Optional AI Bots:** Add bots only after the multiplayer gameplay loop is tuned and fun.

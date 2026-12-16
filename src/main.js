@@ -7,7 +7,8 @@ import {
   getOwnedTiles,
   getScoutCost,
   draftScoutHex,
-  draftPickCapital,
+  toggleCapitalRank,
+  confirmCapitalRanks,
   sendScoutBird,
   unlockSkillTier,
   buildCity,
@@ -140,6 +141,19 @@ function startNewMatch(playerCount, privacyCurtainEnabled) {
   ui.marchFromHexId = null;
   ui.activeModal = null;
   ui.hasStartedMatch = true;
+  clearStatus();
+  renderAll();
+}
+
+function handleConfirmCapitalRanks() {
+  const res = confirmCapitalRanks(state);
+  if (!res.ok) {
+    setStatus(res.error || 'Could not confirm Capital ranks.', true);
+    renderPhaseBanner();
+    return;
+  }
+  ui.selectedHexId = null;
+  ui.hoveredHexId = null;
   clearStatus();
   renderAll();
 }
@@ -289,13 +303,16 @@ function renderPhaseBanner() {
   const activePlayer = getActivePlayer(state);
   let text = '';
 
+  let actionBtnHtml = '';
   if (state.awaitingHandoff && ui.activeModal !== 'lobby') {
     text = `Map Sealed — Pass to ${activePlayer ? activePlayer.name : 'Next House'}`;
   } else if (state.phase === 'draft_scout' && activePlayer) {
     const remaining = Math.max(0, 5 - activePlayer.draftScoutedIds.length);
     text = `${activePlayer.name} — Turn 0 Draft: Scout ${remaining} more hex${remaining === 1 ? '' : 'es'} on the map`;
-  } else if (state.phase === 'draft_capital' && activePlayer) {
-    text = `${activePlayer.name} — Turn 0 Draft: Click 1 of your 5 scouted hexes to place your Capital`;
+  } else if (state.phase === 'draft_rank' && activePlayer) {
+    const ranked = activePlayer.draftRankedIds || [];
+    text = `${activePlayer.name} — Rank your top 3 Capital choices (${ranked.length}/3)`;
+    actionBtnHtml = `<button type="button" id="btn-banner-confirm-ranks" class="btn btn-wax btn-sm" style="margin-left:10px;" ${ranked.length === 3 ? '' : 'disabled'}>Lock In 3 Ranks</button>`;
   } else if (state.phase === 'playing' && activePlayer) {
     if (ui.scoutMode) {
       text = `Scout Bird Mode: Click any hex to chart fresh ${state.year} Intel (costs Food by distance)`;
@@ -315,7 +332,10 @@ function renderPhaseBanner() {
     statusHtml = `<span class="phase-status${ui.statusMessage.isError ? ' is-error' : ''}">${escapeHtml(ui.statusMessage.text)}</span>`;
   }
 
-  dom.phaseBanner.innerHTML = `<span>${escapeHtml(text)}</span>${statusHtml}`;
+  dom.phaseBanner.innerHTML = `<span>${escapeHtml(text)}</span>${actionBtnHtml}${statusHtml}`;
+  dom.phaseBanner
+    .querySelector('#btn-banner-confirm-ranks')
+    ?.addEventListener('click', handleConfirmCapitalRanks);
 }
 
 // ---------------- Board Legend ----------------
@@ -454,18 +474,89 @@ function renderInspectorPanel() {
     return;
   }
 
+  if (state.phase === 'draft_rank' && activePlayer) {
+    const ranked = activePlayer.draftRankedIds || [];
+    const rankSlots = [
+      { idx: 0, label: '1st', bg: '#d4a238', fg: '#1f140b' },
+      { idx: 1, label: '2nd', bg: '#a8b2bd', fg: '#1a2026' },
+      { idx: 2, label: '3rd', bg: '#b57a4a', fg: '#fff8ea' },
+    ];
+
+    const slotsHtml = rankSlots
+      .map((slot) => {
+        const hexId = ranked[slot.idx];
+        const card = hexId ? activePlayer.intelCards[hexId] : null;
+        const summary = card
+          ? `<strong>${escapeHtml(card.label)}</strong> · ${escapeHtml(formatResourceSummary(card.resource, card.richness))}${card.diceNumber != null ? ` · Roll ${card.diceNumber}` : ''}`
+          : `<span style="color:var(--ink-muted);font-style:italic;">Click a scouted hex...</span>`;
+
+        return `
+          <div style="display:flex;align-items:center;gap:8px;padding:4px 6px;margin-bottom:4px;border-radius:4px;background:var(--parchment-bg);border:1px solid var(--parchment-edge);font-size:0.86rem;">
+            <span style="display:inline-block;min-width:30px;text-align:center;font-family:var(--font-display);font-size:0.72rem;font-weight:800;padding:1px 5px;border-radius:4px;background:${slot.bg};color:${slot.fg};">${slot.label}</span>
+            <span style="flex:1;min-width:0;">${summary}</span>
+          </div>
+        `;
+      })
+      .join('');
+
+    dom.inspectorPanel.innerHTML = `
+      <div class="panel-title">
+        <span>Capital Priority</span>
+        <span>${ranked.length}/3 Ranked</span>
+      </div>
+      <div>${slotsHtml}</div>
+      <div class="inspector-actions">
+        <button
+          type="button"
+          class="btn btn-wax btn-sm"
+          id="btn-inspector-confirm-ranks"
+          style="width:100%;"
+          ${ranked.length === 3 ? '' : 'disabled'}
+        >Confirm 3 Capital Ranks</button>
+      </div>
+      <div class="inspector-hint">
+        Click any of your 5 dashed scouted hexes to rank or unrank it. Capitals resolve simultaneously with ≥2 hex spacing.
+      </div>
+    `;
+
+    dom.inspectorPanel
+      .querySelector('#btn-inspector-confirm-ranks')
+      ?.addEventListener('click', handleConfirmCapitalRanks);
+    return;
+  }
+
+  const draftNoticeHtml =
+    state.phase === 'playing' && activePlayer && activePlayer.draftResultNote
+      ? `
+        <div style="background:#f5ebd4;border:1px solid var(--gold-accent);border-radius:5px;padding:7px 9px;margin-bottom:8px;font-size:0.84rem;line-height:1.35;color:var(--ink-dark);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+            <strong style="font-family:var(--font-display);font-size:0.74rem;text-transform:uppercase;color:var(--wax-red);">Turn 0 Capital Result</strong>
+            <button type="button" id="btn-dismiss-draft-note" class="btn btn-sm" style="padding:1px 6px;font-size:0.68rem;">Dismiss</button>
+          </div>
+          <div>${escapeHtml(activePlayer.draftResultNote)}</div>
+        </div>
+      `
+      : '';
+
+  const bindDraftNoticeDismiss = () => {
+    dom.inspectorPanel.querySelector('#btn-dismiss-draft-note')?.addEventListener('click', () => {
+      if (activePlayer) activePlayer.draftResultNote = null;
+      renderInspectorPanel();
+    });
+  };
+
   const tile = ui.selectedHexId ? state.tiles[ui.selectedHexId] : null;
   if (!tile || !activePlayer) {
     let prompt = 'Click any hex on the map or an Intel Card below to inspect it.';
     if (state.phase === 'draft_scout') {
       prompt = 'Turn 0 Draft: Click 5 shrouded hexes on the map to chart your opening Intel.';
-    } else if (state.phase === 'draft_capital') {
-      prompt = 'Click one of your 5 highlighted scouted hexes to found your starting Capital.';
     }
     dom.inspectorPanel.innerHTML = `
+      ${draftNoticeHtml}
       <div class="panel-title"><span>Hex Inspector</span></div>
       <div class="inspector-hint">${escapeHtml(prompt)}</div>
     `;
+    bindDraftNoticeDismiss();
     return;
   }
 
@@ -536,6 +627,7 @@ function renderInspectorPanel() {
       : '';
 
     dom.inspectorPanel.innerHTML = `
+      ${draftNoticeHtml}
       <div class="panel-title">
         <span>Hex ${escapeHtml(tile.label)}</span>
         <span style="color:${escapeHtml(activePlayer.color)};">Owned · Live</span>
@@ -550,6 +642,7 @@ function renderInspectorPanel() {
       </div>
       ${actionsHtml}
     `;
+    bindDraftNoticeDismiss();
 
     dom.inspectorPanel.querySelector('#act-recruit')?.addEventListener('click', () => {
       const res = recruitArmy(state, activePlayer.id, tile.id);
@@ -611,6 +704,7 @@ function renderInspectorPanel() {
       : '';
 
     dom.inspectorPanel.innerHTML = `
+      ${draftNoticeHtml}
       <div class="panel-title">
         <span>Hex ${escapeHtml(card.label)}</span>
         <span>Intel Card</span>
@@ -631,6 +725,7 @@ function renderInspectorPanel() {
     `;
   } else {
     dom.inspectorPanel.innerHTML = `
+      ${draftNoticeHtml}
       <div class="panel-title">
         <span>Hex ${escapeHtml(tile.label)}</span>
         <span>Shrouded</span>
@@ -642,6 +737,7 @@ function renderInspectorPanel() {
       ${scoutBtnHtml}
     `;
   }
+  bindDraftNoticeDismiss();
 
   dom.inspectorPanel.querySelector('#act-scout-hex')?.addEventListener('click', () => {
     const res = sendScoutBird(state, activePlayer.id, tile.id);
@@ -692,13 +788,12 @@ function handleSelectHex(hexId) {
     return;
   }
 
-  if (state.phase === 'draft_capital') {
-    const res = draftPickCapital(state, hexId);
+  if (state.phase === 'draft_rank') {
+    const res = toggleCapitalRank(state, hexId);
     if (!res.ok) {
       setStatus(res.error, true);
     } else {
-      ui.selectedHexId = null;
-      ui.hoveredHexId = null;
+      ui.selectedHexId = hexId;
       clearStatus();
     }
     renderAll();
@@ -802,7 +897,7 @@ function renderLobbyModal() {
 
         <div class="lobby-summary">
           <strong>The Cartographer's Frontier:</strong> Every hex begins shrouded in parchment fog.
-          Chart 5 opening hexes, found your Capital, dispatch Scout Birds for static year-stamped
+          Chart 5 opening hexes, secretly rank your top 3 Capitals, dispatch Scout Birds for static year-stamped
           Hexagon Intel Cards, strike truthful trades in the Ledger, master the 4-branch Skill Tree
           (or seize hidden Branch Relics), and become the Last House Standing.
         </div>
@@ -853,7 +948,7 @@ function renderHandoffCurtain() {
   if (!activePlayer) return;
 
   const phaseLabel =
-    state.phase === 'draft_scout' || state.phase === 'draft_capital'
+    state.phase === 'draft_scout' || state.phase === 'draft_rank'
       ? `Year ${state.year} — Turn 0 Draft`
       : `Year ${state.year} — Active Turn`;
 
