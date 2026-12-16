@@ -33,6 +33,8 @@ import {
 } from './engine/gameEngine.js';
 import { AXIAL_DIRS, getNeighborIds } from './engine/hex.js';
 import { hasSkill, canAfford } from './engine/skillTree.js';
+import { applyAction } from './engine/protocol.js';
+import { createOnlineClient } from './net/client.js';
 import { renderHexBoard } from './ui/hexBoard.js';
 import { renderBottomHand } from './ui/bottomHand.js';
 import { renderTradeModal } from './ui/tradeModal.js';
@@ -64,6 +66,12 @@ const dom = {
 let state = createInitialState(4);
 let statusTimer = null;
 
+let mode = 'local'; // 'local' | 'online'
+let onlineClient = null;
+let onlineStatus = 'disconnected'; // 'disconnected' | 'connecting' | 'connected'
+let roomInfo = null; // { roomCode, hostPlayerId, yourPlayerId, started, maxPlayers, seats }
+let yourPlayerId = null;
+
 const ui = {
   selectedHexId: null,
   hoveredHexId: null,
@@ -81,7 +89,79 @@ const ui = {
   hasStartedMatch: false,
   lobbyPlayerCount: 4,
   lobbyPrivacyCurtain: true,
+  lobbyTab: 'local', // 'local' | 'online'
+  lobbyPlayerName: 'Cartographer',
+  lobbyJoinCode: '',
+  lobbyError: '',
+  lobbyOnlineMaxPlayers: 4,
+  copiedRoomCode: false,
 };
+
+function getOnlineClient() {
+  if (!onlineClient) {
+    onlineClient = createOnlineClient({
+      onRoomUpdate(msg) {
+        roomInfo = msg;
+        yourPlayerId = msg.yourPlayerId ?? yourPlayerId;
+        mode = 'online';
+        ui.lobbyError = '';
+        if (msg.started && ui.activeModal === 'lobby') {
+          ui.activeModal = null;
+        }
+        renderTopBar();
+        renderModal();
+      },
+      onStateUpdate(view) {
+        const prevPhase = state?.phase;
+        mode = 'online';
+        if (view?.viewerPlayerId) {
+          yourPlayerId = view.viewerPlayerId;
+        }
+        state = view;
+        ui.hasStartedMatch = true;
+        if (ui.activeModal === 'lobby' && (!roomInfo || roomInfo.started)) {
+          ui.activeModal = null;
+        }
+        if (state.phase === 'gameover' && prevPhase !== 'gameover') {
+          ui.activeModal = 'victory';
+        }
+        renderAll();
+      },
+      onError(errorText) {
+        const message = errorText || 'Online server error.';
+        if (ui.activeModal === 'lobby') {
+          ui.lobbyError = message;
+          renderLobbyModal();
+        } else {
+          setStatus(message, true);
+          renderPhaseBanner();
+        }
+      },
+      onStatus(nextStatus) {
+        onlineStatus = nextStatus;
+        if (mode === 'online') {
+          renderTopBar();
+        }
+      },
+    });
+  }
+  return onlineClient;
+}
+
+function handleLeaveOnlineRoom() {
+  if (onlineClient) {
+    onlineClient.disconnect();
+  }
+  mode = 'local';
+  roomInfo = null;
+  yourPlayerId = null;
+  onlineStatus = 'disconnected';
+  ui.lobbyError = '';
+  ui.copiedRoomCode = false;
+  ui.activeModal = 'lobby';
+  renderTopBar();
+  renderModal();
+}
 
 // ---------------- Helpers ----------------
 function escapeHtml(text) {
@@ -195,6 +275,15 @@ function formatUnitsSummary(units) {
 }
 
 function startNewMatch(playerCount, privacyCurtainEnabled) {
+  if (mode === 'online' || roomInfo) {
+    if (onlineClient) {
+      onlineClient.disconnect();
+    }
+    mode = 'local';
+    roomInfo = null;
+    yourPlayerId = null;
+    onlineStatus = 'disconnected';
+  }
   state = createInitialState(playerCount);
   state.privacyCurtainEnabled = Boolean(privacyCurtainEnabled);
   state.awaitingHandoff = false;
@@ -206,6 +295,7 @@ function startNewMatch(playerCount, privacyCurtainEnabled) {
   ui.merchantOpen = false;
   ui.activeModal = null;
   ui.hasStartedMatch = true;
+  ui.lobbyError = '';
   clearStatus();
   renderAll();
 }
@@ -494,6 +584,8 @@ function renderTopBar() {
   dom.topBar.querySelector('#btn-new-match')?.addEventListener('click', () => {
     ui.lobbyPlayerCount = state.players.length;
     ui.lobbyPrivacyCurtain = state.privacyCurtainEnabled;
+    ui.lobbyTab = mode === 'online' ? 'online' : 'local';
+    ui.lobbyError = '';
     ui.activeModal = 'lobby';
     renderModal();
   });
@@ -1640,17 +1732,267 @@ function handleSelectHex(hexId) {
 
 // ---------------- Modals & Overlays ----------------
 function renderLobbyModal() {
-  const playerCountBtns = [2, 3, 4]
-    .map(
-      (n) => `
-        <button
-          type="button"
-          class="btn${ui.lobbyPlayerCount === n ? ' btn-gold btn-active' : ''}"
-          data-player-count="${n}"
-        >${n} Houses</button>
+  const client = getOnlineClient();
+  const savedSession = client.getSavedSession();
+  const isOnlineTab = ui.lobbyTab === 'online';
+
+  const tabsHtml = `
+    <div class="lobby-tabs" role="tablist" aria-label="Match Mode">
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${!isOnlineTab}"
+        class="lobby-tab${!isOnlineTab ? ' active' : ''}"
+        id="lobby-tab-local"
+      >Local Hotseat</button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${isOnlineTab}"
+        class="lobby-tab${isOnlineTab ? ' active' : ''}"
+        id="lobby-tab-online"
+      >Online Multiplayer</button>
+    </div>
+  `;
+
+  let bodyContentHtml = '';
+
+  if (!isOnlineTab) {
+    const playerCountBtns = [2, 3, 4]
+      .map(
+        (n) => `
+          <button
+            type="button"
+            class="btn${ui.lobbyPlayerCount === n ? ' btn-gold btn-active' : ''}"
+            data-player-count="${n}"
+          >${n} Houses</button>
+        `
+      )
+      .join('');
+
+    bodyContentHtml = `
+      <div class="lobby-section">
+        <div class="lobby-section-label">Select Number of Houses</div>
+        <div class="lobby-btn-row">${playerCountBtns}</div>
+      </div>
+
+      <div class="lobby-section">
+        <div class="lobby-section-label">Hot-Seat Privacy Hand-Off Curtain</div>
+        <div class="lobby-btn-row">
+          <button
+            type="button"
+            class="btn btn-sm${ui.lobbyPrivacyCurtain ? ' btn-gold btn-active' : ''}"
+            id="lobby-curtain-on"
+          >Curtain On (Recommended for Hot-Seat)</button>
+          <button
+            type="button"
+            class="btn btn-sm${!ui.lobbyPrivacyCurtain ? ' btn-gold btn-active' : ''}"
+            id="lobby-curtain-off"
+          >Curtain Off (Solo Playtest)</button>
+        </div>
+      </div>
+
+      <div class="lobby-summary">
+        <strong>The Cartographer's Frontier:</strong> Every hex begins shrouded in parchment fog.
+        Chart 5 opening hexes, secretly rank your top 3 Capitals, settle Outposts, build hard-block Stone Walls,
+        command Infantry, Archers (shoot over walls), Cavalry (2-hex raids), &amp; Siege Machines (smash walls),
+        trade static Intel Cards in the Ledger, and become the Last House Standing.
+      </div>
+
+      <div class="lobby-footer">
+        ${
+          ui.hasStartedMatch
+            ? `<button type="button" class="btn" id="lobby-cancel-bottom">Cancel</button>`
+            : ''
+        }
+        <button type="button" class="btn btn-wax" id="lobby-start">Begin Year ${START_YEAR}</button>
+      </div>
+    `;
+  } else if (roomInfo && !roomInfo.started) {
+    const seats = Array.isArray(roomInfo.seats) ? roomInfo.seats : [];
+    const maxPlayers = Number(roomInfo.maxPlayers) || 4;
+    const isHost = roomInfo.yourPlayerId === roomInfo.hostPlayerId;
+    const canStart = seats.length >= 2;
+
+    const seatRows = [];
+    for (let i = 0; i < maxPlayers; i++) {
+      const seat = seats[i];
+      if (seat) {
+        const isYou = seat.playerId === roomInfo.yourPlayerId;
+        const isSeatHost = seat.playerId === roomInfo.hostPlayerId;
+        const statusClass = seat.connected === false ? 'disconnected' : 'connected';
+        const statusLabel = seat.connected === false ? 'Offline' : 'Connected';
+        seatRows.push(`
+          <div class="seat-row">
+            <span class="seat-identity">
+              <span class="seat-status-dot ${statusClass}" title="${statusLabel}"></span>
+              <span class="seat-crest" style="background:${escapeHtml(seat.color || '#8c2620')};"></span>
+              <strong>${escapeHtml(seat.name || seat.houseName || 'Player')}</strong>
+              ${seat.houseName && seat.name && seat.houseName !== seat.name ? `<span style="color:var(--ink-muted);font-size:0.84rem;">(${escapeHtml(seat.houseName)})</span>` : ''}
+            </span>
+            <span class="seat-meta">
+              ${isSeatHost ? '<span class="seat-badge">Host</span>' : ''}
+              ${isYou ? '<span class="seat-badge">You</span>' : ''}
+            </span>
+          </div>
+        `);
+      } else {
+        seatRows.push(`
+          <div class="seat-row is-empty">
+            <span>Waiting for player...</span>
+            <span class="seat-meta">Seat ${i + 1}</span>
+          </div>
+        `);
+      }
+    }
+
+    bodyContentHtml = `
+      ${ui.lobbyError ? `<div class="lobby-error">${escapeHtml(ui.lobbyError)}</div>` : ''}
+
+      <div class="room-code-banner">
+        <div style="font-family:var(--font-display);font-size:0.74rem;letter-spacing:0.12em;text-transform:uppercase;color:#dfd0b0;">
+          Room Code
+        </div>
+        <div class="room-code-row">
+          <span class="room-code-pill" id="room-code-value">${escapeHtml(roomInfo.roomCode)}</span>
+          <button type="button" class="btn btn-gold btn-sm" id="btn-copy-room-code">
+            ${ui.copiedRoomCode ? '✓ Copied' : 'Copy Code'}
+          </button>
+        </div>
+        <div class="room-code-hint">
+          Open another browser tab or share this URL with friends to join!
+        </div>
+      </div>
+
+      <div class="lobby-section">
+        <div class="lobby-section-label">Waiting Room (${seats.length}/${maxPlayers} Houses)</div>
+        <div class="seat-list">${seatRows.join('')}</div>
+      </div>
+
+      <div class="lobby-footer" style="justify-content:space-between;align-items:center;">
+        <button type="button" class="btn" id="btn-leave-room">Leave Room</button>
+        ${
+          isHost
+            ? `<button type="button" class="btn btn-wax" id="btn-start-online-match" ${canStart ? '' : 'disabled'}>Start Match</button>`
+            : `<span class="waiting-host-note">Waiting for host to start...</span>`
+        }
+      </div>
+    `;
+  } else if (roomInfo && roomInfo.started) {
+    const seats = Array.isArray(roomInfo.seats) ? roomInfo.seats : [];
+    const seatRows = seats
+      .map((seat) => {
+        const isYou = seat.playerId === roomInfo.yourPlayerId;
+        const statusClass = seat.connected === false ? 'disconnected' : 'connected';
+        return `
+          <div class="seat-row">
+            <span class="seat-identity">
+              <span class="seat-status-dot ${statusClass}"></span>
+              <span class="seat-crest" style="background:${escapeHtml(seat.color || '#8c2620')};"></span>
+              <strong>${escapeHtml(seat.name || seat.houseName || 'Player')}</strong>
+            </span>
+            <span class="seat-meta">
+              ${isYou ? '<span class="seat-badge">You</span>' : ''}
+            </span>
+          </div>
+        `;
+      })
+      .join('');
+
+    bodyContentHtml = `
+      <div class="room-code-banner">
+        <div style="font-family:var(--font-display);font-size:0.74rem;letter-spacing:0.12em;text-transform:uppercase;color:#dfd0b0;">
+          Active Online Room
+        </div>
+        <div class="room-code-row">
+          <span class="room-code-pill">${escapeHtml(roomInfo.roomCode)}</span>
+          <button type="button" class="btn btn-gold btn-sm" id="btn-copy-room-code">
+            ${ui.copiedRoomCode ? '✓ Copied' : 'Copy Code'}
+          </button>
+        </div>
+      </div>
+
+      <div class="lobby-section">
+        <div class="lobby-section-label">Connected Houses</div>
+        <div class="seat-list">${seatRows}</div>
+      </div>
+
+      <div class="lobby-footer" style="justify-content:space-between;">
+        <button type="button" class="btn" id="btn-leave-room">Leave Room</button>
+        <button type="button" class="btn btn-wax" id="lobby-cancel-bottom">Return to Match</button>
+      </div>
+    `;
+  } else {
+    const maxPlayerBtns = [2, 3, 4]
+      .map(
+        (n) => `
+          <button
+            type="button"
+            class="btn btn-sm${ui.lobbyOnlineMaxPlayers === n ? ' btn-gold btn-active' : ''}"
+            data-online-max="${n}"
+          >${n}P</button>
+        `
+      )
+      .join('');
+
+    const rejoinHtml = savedSession
+      ? `
+        <div class="lobby-rejoin-banner">
+          <span>Previous session found for Room <strong>${escapeHtml(savedSession.roomCode)}</strong></span>
+          <button type="button" class="btn btn-gold btn-sm" id="btn-rejoin-room">
+            Rejoin Room ${escapeHtml(savedSession.roomCode)}
+          </button>
+        </div>
       `
-    )
-    .join('');
+      : '';
+
+    bodyContentHtml = `
+      ${ui.lobbyError ? `<div class="lobby-error">${escapeHtml(ui.lobbyError)}</div>` : ''}
+      ${rejoinHtml}
+
+      <div class="lobby-section">
+        <label class="lobby-section-label" for="lobby-player-name" style="display:block;">Player Name</label>
+        <input
+          type="text"
+          id="lobby-player-name"
+          class="lobby-input"
+          maxlength="24"
+          placeholder="Cartographer"
+          value="${escapeHtml(ui.lobbyPlayerName)}"
+        />
+      </div>
+
+      <div class="lobby-online-grid">
+        <div class="lobby-card">
+          <div class="lobby-card-title">Create Room</div>
+          <div class="lobby-btn-row">${maxPlayerBtns}</div>
+          <button type="button" class="btn btn-wax" id="btn-create-room" style="margin-top:auto;">
+            Create Online Room
+          </button>
+        </div>
+
+        <div class="lobby-card">
+          <div class="lobby-card-title">Join Room</div>
+          <input
+            type="text"
+            id="lobby-join-code"
+            class="lobby-input lobby-input-code"
+            maxlength="4"
+            placeholder="K9X2"
+            value="${escapeHtml(ui.lobbyJoinCode)}"
+            aria-label="4-letter Room Code"
+          />
+          <button type="button" class="btn btn-gold" id="btn-join-room" style="margin-top:auto;">
+            Join Room
+          </button>
+        </div>
+      </div>
+
+      <div class="lobby-summary">
+        <strong>Authoritative Online Fog of War:</strong> Each player views only their own live vision and static Intel Cards in their own browser. Turn 0 Draft and every Year's orders resolve simultaneously!
+      </div>
+    `;
+  }
 
   dom.modalRoot.innerHTML = `
     <div class="modal-dialog lobby-dialog" role="dialog" aria-modal="true" aria-label="New Match Setup">
@@ -1663,45 +2005,23 @@ function renderLobbyModal() {
         }
       </div>
       <div class="modal-body">
-        <div class="lobby-section">
-          <div class="lobby-section-label">Select Number of Houses</div>
-          <div class="lobby-btn-row">${playerCountBtns}</div>
-        </div>
-
-        <div class="lobby-section">
-          <div class="lobby-section-label">Hot-Seat Privacy Hand-Off Curtain</div>
-          <div class="lobby-btn-row">
-            <button
-              type="button"
-              class="btn btn-sm${ui.lobbyPrivacyCurtain ? ' btn-gold btn-active' : ''}"
-              id="lobby-curtain-on"
-            >Curtain On (Recommended for Hot-Seat)</button>
-            <button
-              type="button"
-              class="btn btn-sm${!ui.lobbyPrivacyCurtain ? ' btn-gold btn-active' : ''}"
-              id="lobby-curtain-off"
-            >Curtain Off (Solo Playtest)</button>
-          </div>
-        </div>
-
-        <div class="lobby-summary">
-          <strong>The Cartographer's Frontier:</strong> Every hex begins shrouded in parchment fog.
-          Chart 5 opening hexes, secretly rank your top 3 Capitals, settle Outposts, build hard-block Stone Walls,
-          command Infantry, Archers (shoot over walls), Cavalry (2-hex raids), &amp; Siege Machines (smash walls),
-          trade static Intel Cards in the Ledger, and become the Last House Standing.
-        </div>
-
-        <div class="lobby-footer">
-          ${
-            ui.hasStartedMatch
-              ? `<button type="button" class="btn" id="lobby-cancel-bottom">Cancel</button>`
-              : ''
-          }
-          <button type="button" class="btn btn-wax" id="lobby-start">Begin Year ${START_YEAR}</button>
-        </div>
+        ${tabsHtml}
+        ${bodyContentHtml}
       </div>
     </div>
   `;
+
+  dom.modalRoot.querySelector('#lobby-tab-local')?.addEventListener('click', () => {
+    ui.lobbyTab = 'local';
+    ui.lobbyError = '';
+    renderLobbyModal();
+  });
+
+  dom.modalRoot.querySelector('#lobby-tab-online')?.addEventListener('click', () => {
+    ui.lobbyTab = 'online';
+    ui.lobbyError = '';
+    renderLobbyModal();
+  });
 
   dom.modalRoot.querySelectorAll('[data-player-count]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1729,6 +2049,85 @@ function renderLobbyModal() {
 
   dom.modalRoot.querySelector('#lobby-start')?.addEventListener('click', () => {
     startNewMatch(ui.lobbyPlayerCount, ui.lobbyPrivacyCurtain);
+  });
+
+  // Online Lobby bindings
+  dom.modalRoot.querySelector('#lobby-player-name')?.addEventListener('input', (e) => {
+    ui.lobbyPlayerName = e.target.value;
+  });
+
+  dom.modalRoot.querySelector('#lobby-join-code')?.addEventListener('input', (e) => {
+    const cleaned = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    ui.lobbyJoinCode = cleaned;
+    if (e.target.value !== cleaned) {
+      e.target.value = cleaned;
+    }
+  });
+
+  dom.modalRoot.querySelectorAll('[data-online-max]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.lobbyOnlineMaxPlayers = Number(btn.getAttribute('data-online-max')) || 4;
+      renderLobbyModal();
+    });
+  });
+
+  dom.modalRoot.querySelector('#btn-create-room')?.addEventListener('click', () => {
+    const playerName = (ui.lobbyPlayerName || '').trim() || 'Cartographer';
+    ui.lobbyPlayerName = playerName;
+    ui.lobbyError = '';
+    client.createRoom(playerName, ui.lobbyOnlineMaxPlayers).catch((err) => {
+      ui.lobbyError = err?.message || 'Could not connect to multiplayer server.';
+      renderLobbyModal();
+    });
+  });
+
+  dom.modalRoot.querySelector('#btn-join-room')?.addEventListener('click', () => {
+    const code = (ui.lobbyJoinCode || '').trim().toUpperCase();
+    if (code.length !== 4) {
+      ui.lobbyError = 'Enter a 4-letter Room Code to join.';
+      renderLobbyModal();
+      return;
+    }
+    const playerName = (ui.lobbyPlayerName || '').trim() || 'Cartographer';
+    ui.lobbyPlayerName = playerName;
+    ui.lobbyError = '';
+    client.joinRoom(code, playerName).catch((err) => {
+      ui.lobbyError = err?.message || 'Could not join online room.';
+      renderLobbyModal();
+    });
+  });
+
+  dom.modalRoot.querySelector('#btn-rejoin-room')?.addEventListener('click', () => {
+    if (!savedSession) return;
+    ui.lobbyError = '';
+    const name = (ui.lobbyPlayerName || '').trim() || savedSession.playerName || 'Cartographer';
+    client.joinRoom(savedSession.roomCode, name, savedSession.sessionToken).catch((err) => {
+      ui.lobbyError = err?.message || 'Could not rejoin saved room.';
+      renderLobbyModal();
+    });
+  });
+
+  dom.modalRoot.querySelector('#btn-copy-room-code')?.addEventListener('click', () => {
+    if (!roomInfo?.roomCode) return;
+    const code = roomInfo.roomCode;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(code).catch(() => {});
+    }
+    ui.copiedRoomCode = true;
+    renderLobbyModal();
+    setTimeout(() => {
+      ui.copiedRoomCode = false;
+      if (ui.activeModal === 'lobby') renderLobbyModal();
+    }, 1800);
+  });
+
+  dom.modalRoot.querySelector('#btn-start-online-match')?.addEventListener('click', () => {
+    ui.lobbyError = '';
+    client.startMatch();
+  });
+
+  dom.modalRoot.querySelector('#btn-leave-room')?.addEventListener('click', () => {
+    handleLeaveOnlineRoom();
   });
 }
 
