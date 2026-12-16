@@ -71,8 +71,8 @@ const ui = {
   hasStartedMatch: false,
   lobbyPlayerCount: 4,
   lobbyPrivacyCurtain: true,
-  lobbyTab: 'local', // 'local' | 'online'
-  lobbyPlayerName: 'Cartographer',
+  lobbyTab: 'online', // 'online' | 'local'
+  lobbyPlayerName: '',
   lobbyJoinCode: '',
   lobbyError: '',
   lobbyOnlineMaxPlayers: 4,
@@ -1871,17 +1871,17 @@ function renderLobbyModal() {
       <button
         type="button"
         role="tab"
-        aria-selected="${!isOnlineTab}"
-        class="lobby-tab${!isOnlineTab ? ' active' : ''}"
-        id="lobby-tab-local"
-      >Local Hotseat</button>
-      <button
-        type="button"
-        role="tab"
         aria-selected="${isOnlineTab}"
         class="lobby-tab${isOnlineTab ? ' active' : ''}"
         id="lobby-tab-online"
       >Online Multiplayer</button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${!isOnlineTab}"
+        class="lobby-tab${!isOnlineTab ? ' active' : ''}"
+        id="lobby-tab-local"
+      >Local Hotseat</button>
     </div>
   `;
 
@@ -2087,7 +2087,7 @@ function renderLobbyModal() {
           id="lobby-player-name"
           class="lobby-input"
           maxlength="24"
-          placeholder="Cartographer"
+          placeholder="Enter your name..."
           value="${escapeHtml(ui.lobbyPlayerName)}"
         />
       </div>
@@ -2127,7 +2127,7 @@ function renderLobbyModal() {
   dom.modalRoot.innerHTML = `
     <div class="modal-dialog lobby-dialog" role="dialog" aria-modal="true" aria-label="New Match Setup">
       <div class="modal-header">
-        <span>1459 — Anno Domini</span>
+        <span>1459</span>
         ${
           ui.hasStartedMatch
             ? `<button type="button" class="btn btn-dark btn-sm" id="lobby-cancel">Resume</button>`
@@ -2202,7 +2202,13 @@ function renderLobbyModal() {
   });
 
   dom.modalRoot.querySelector('#btn-create-room')?.addEventListener('click', () => {
-    const playerName = (ui.lobbyPlayerName || '').trim() || 'Cartographer';
+    const playerName = (ui.lobbyPlayerName || '').trim();
+    if (!playerName) {
+      ui.lobbyError = 'Please enter your name first.';
+      renderLobbyModal();
+      dom.modalRoot.querySelector('#lobby-player-name')?.focus();
+      return;
+    }
     ui.lobbyPlayerName = playerName;
     ui.lobbyError = '';
     client.createRoom(playerName, ui.lobbyOnlineMaxPlayers).catch((err) => {
@@ -2212,13 +2218,19 @@ function renderLobbyModal() {
   });
 
   dom.modalRoot.querySelector('#btn-join-room')?.addEventListener('click', () => {
+    const playerName = (ui.lobbyPlayerName || '').trim();
+    if (!playerName) {
+      ui.lobbyError = 'Please enter your name first.';
+      renderLobbyModal();
+      dom.modalRoot.querySelector('#lobby-player-name')?.focus();
+      return;
+    }
     const code = (ui.lobbyJoinCode || '').trim().toUpperCase();
     if (code.length !== 4) {
       ui.lobbyError = 'Enter a 4-letter Room Code to join.';
       renderLobbyModal();
       return;
     }
-    const playerName = (ui.lobbyPlayerName || '').trim() || 'Cartographer';
     ui.lobbyPlayerName = playerName;
     ui.lobbyError = '';
     client.joinRoom(code, playerName).catch((err) => {
