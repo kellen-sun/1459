@@ -1,4 +1,9 @@
-import { getActivePlayer, getPlayerById } from '../engine/gameEngine.js';
+import {
+  getActivePlayer,
+  getPlayerById,
+  getTotalUnits,
+  getWallCount,
+} from '../engine/gameEngine.js';
 
 const RESOURCE_META = {
   food: { icon: '🌾', label: 'Food' },
@@ -6,10 +11,10 @@ const RESOURCE_META = {
   stone: { icon: '🪨', label: 'Stone' },
 };
 
-const RICHNESS_LABEL = {
-  rich: 'Rich',
-  standard: 'Std',
-  barren: 'Barren',
+const BUILDING_LABEL = {
+  capital: 'Capital',
+  city: 'City',
+  outpost: 'Outpost',
 };
 
 const RICHNESS_RANK = {
@@ -67,26 +72,47 @@ function sortCards(cards, sortMode) {
 
 function formatResourceText(card) {
   if (!card.resource || card.resource === 'none') {
-    return 'Barren';
+    return '—';
   }
   const meta = RESOURCE_META[card.resource];
   const icon = meta ? meta.icon : '';
-  const richText = RICHNESS_LABEL[card.richness] || card.richness || '';
-  return `${icon} ${richText}`.trim();
+  if (!icon) return '—';
+  return card.richness === 'rich' ? `${icon}${icon}` : icon;
+}
+
+function formatCompactUnits(units) {
+  if (!units) return '';
+  const parts = [];
+  if (units.infantry > 0) parts.push(`🛡${units.infantry}`);
+  if (units.archers > 0) parts.push(`🏹${units.archers}`);
+  if (units.cavalry > 0) parts.push(`🐎${units.cavalry}`);
+  return parts.join(' ');
 }
 
 function getCardBadge(card) {
+  const totalUnits = getTotalUnits(card.units);
+  const wallCount = getWallCount(card.walls);
+
   if (card.relic && !card.relic.claimed) {
     return { text: '✦ Relic', color: 'var(--relic-purple)' };
   }
   if (card.building === 'capital') {
-    return { text: '👑 Cap', color: 'var(--wax-red)' };
+    const suffix = wallCount > 0 ? ` 🧱×${wallCount}` : totalUnits > 0 ? ` ⚔${totalUnits}` : '';
+    return { text: `👑${suffix}`, color: 'var(--wax-red)' };
   }
   if (card.building === 'city') {
-    return { text: '🏰 City', color: 'var(--ink-dark)' };
+    const suffix = wallCount > 0 ? ` 🧱×${wallCount}` : totalUnits > 0 ? ` ⚔${totalUnits}` : '';
+    return { text: `🏰${suffix}`, color: 'var(--ink-dark)' };
   }
-  if (card.army > 0) {
-    return { text: `⚔ ${card.army}`, color: 'var(--wax-red)' };
+  if (card.building === 'outpost') {
+    const suffix = wallCount > 0 ? ` 🧱×${wallCount}` : totalUnits > 0 ? ` ⚔${totalUnits}` : '';
+    return { text: `🏠${suffix}`, color: 'var(--ink-dark)' };
+  }
+  if (totalUnits > 0) {
+    return { text: formatCompactUnits(card.units), color: 'var(--wax-red)' };
+  }
+  if (wallCount > 0) {
+    return { text: `🧱×${wallCount}`, color: 'var(--ink-dark)' };
   }
   return null;
 }
@@ -98,17 +124,35 @@ function buildCardTooltip(card, currentYear) {
   }
   if (card.resource && card.resource !== 'none') {
     const resName = RESOURCE_META[card.resource]?.label || card.resource;
-    parts.push(`${card.richness} ${resName} (Roll ${card.diceNumber ?? '—'})`);
+    const richnessText =
+      card.richness === 'rich'
+        ? 'Rich'
+        : card.richness === 'standard'
+          ? 'Standard'
+          : card.richness || '';
+    parts.push(`${richnessText} ${resName} (Roll ${card.diceNumber ?? '—'})`.trim());
   } else {
-    parts.push('Barren wasteland');
+    parts.push('Barren (Roll —)');
   }
   if (card.relic && !card.relic.claimed) {
     parts.push(`Unclaimed Relic: ${card.relic.name}`);
   }
-  if (card.building === 'capital') parts.push('Capital City');
-  else if (card.building === 'city') parts.push('City');
-  if (card.hasWall) parts.push('Walled');
-  if (card.army > 0) parts.push(`Army: ${card.army}`);
+  if (card.building && BUILDING_LABEL[card.building]) {
+    parts.push(`Building: ${BUILDING_LABEL[card.building]}`);
+  }
+  const totalUnits = getTotalUnits(card.units);
+  if (totalUnits > 0) {
+    const u = card.units;
+    const unitParts = [];
+    if (u.infantry > 0) unitParts.push(`Infantry ${u.infantry}`);
+    if (u.archers > 0) unitParts.push(`Archers ${u.archers}`);
+    if (u.cavalry > 0) unitParts.push(`Cavalry ${u.cavalry}`);
+    parts.push(`Units: ${unitParts.join(', ')}`);
+  }
+  const wallCount = getWallCount(card.walls);
+  if (wallCount > 0) {
+    parts.push(`Walls: ${wallCount}/6 edges walled`);
+  }
   return parts.join(' • ');
 }
 
