@@ -21,6 +21,7 @@ import { renderHexBoard } from './ui/hexBoard.js';
 import { renderBottomHand } from './ui/bottomHand.js';
 import { renderTradeModal } from './ui/tradeModal.js';
 import { renderSkillTreeModal } from './ui/skillTreeModal.js';
+import { renderRulesModal } from './ui/rulesModal.js';
 
 const RESOURCE_INFO = {
   food: { icon: '🌾', label: 'Food' },
@@ -66,7 +67,8 @@ const ui = {
   wallEditHexId: null,
   merchantOpen: false,
   merchantGive: 'food',
-  activeModal: 'lobby', // 'lobby' | 'trade' | 'skill' | 'victory' | null
+  activeModal: 'lobby', // 'lobby' | 'trade' | 'skill' | 'rules' | 'victory' | null
+  previousModal: null,
   statusMessage: null, // { text: string, isError: boolean } | null
   hasStartedMatch: false,
   lobbyPlayerCount: 4,
@@ -182,6 +184,28 @@ function clearBoardModes() {
   ui.actionMode = null;
   ui.actionFromHexId = null;
   ui.wallEditHexId = null;
+}
+
+function openRulesModal() {
+  if (ui.activeModal === 'rules') {
+    closeRulesModal();
+    return;
+  }
+  ui.previousModal = ui.activeModal === 'lobby' ? 'lobby' : null;
+  clearBoardModes();
+  ui.activeModal = 'rules';
+  renderTopBar();
+  renderPhaseBanner();
+  renderBoard();
+  renderModal();
+}
+
+function closeRulesModal() {
+  const nextModal = ui.previousModal || null;
+  ui.previousModal = null;
+  ui.activeModal = nextModal;
+  renderTopBar();
+  renderModal();
 }
 
 function getViewerPlayer(currentState = state) {
@@ -517,6 +541,13 @@ function renderTopBar() {
 
       <button
         type="button"
+        id="btn-rules"
+        class="btn btn-dark btn-sm${ui.activeModal === 'rules' ? ' btn-active' : ''}"
+        title="Open the 1459 Field Guide &amp; Rules"
+      >? Rules</button>
+
+      <button
+        type="button"
         id="btn-toggle-view"
         class="btn btn-dark btn-sm${ui.angledView ? ' btn-active' : ''}"
         title="Switch between angled 2.5D perspective and flat 2D map"
@@ -593,6 +624,10 @@ function renderTopBar() {
     renderPhaseBanner();
     renderBoard();
     renderModal();
+  });
+
+  dom.topBar.querySelector('#btn-rules')?.addEventListener('click', () => {
+    openRulesModal();
   });
 
   dom.topBar.querySelector('#btn-toggle-view')?.addEventListener('click', () => {
@@ -1922,13 +1957,6 @@ function renderLobbyModal() {
         </div>
       </div>
 
-      <div class="lobby-summary">
-        <strong>The Cartographer's Frontier:</strong> Every hex begins shrouded in parchment fog.
-        Chart 5 opening hexes, secretly rank your top 3 Capitals, settle Outposts, build hard-block Stone Walls,
-        command Infantry, Archers (shoot over walls), Cavalry (2-hex raids), &amp; Siege Machines (smash walls),
-        trade static Intel Cards in the Ledger, and become the Last House Standing.
-      </div>
-
       <div class="lobby-footer">
         ${
           ui.hasStartedMatch
@@ -2117,10 +2145,6 @@ function renderLobbyModal() {
           </button>
         </div>
       </div>
-
-      <div class="lobby-summary">
-        <strong>Authoritative Online Fog of War:</strong> Each player views only their own live vision and static Intel Cards in their own browser. Turn 0 Draft and every Year's orders resolve simultaneously!
-      </div>
     `;
   }
 
@@ -2128,11 +2152,14 @@ function renderLobbyModal() {
     <div class="modal-dialog lobby-dialog" role="dialog" aria-modal="true" aria-label="New Match Setup">
       <div class="modal-header">
         <span>1459</span>
-        ${
-          ui.hasStartedMatch
-            ? `<button type="button" class="btn btn-dark btn-sm" id="lobby-cancel">Resume</button>`
-            : ''
-        }
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn btn-dark btn-sm" id="lobby-how-to-play">? How to Play</button>
+          ${
+            ui.hasStartedMatch
+              ? `<button type="button" class="btn btn-dark btn-sm" id="lobby-cancel">Resume</button>`
+              : ''
+          }
+        </div>
       </div>
       <div class="modal-body">
         ${tabsHtml}
@@ -2168,6 +2195,10 @@ function renderLobbyModal() {
   dom.modalRoot.querySelector('#lobby-curtain-off')?.addEventListener('click', () => {
     ui.lobbyPrivacyCurtain = false;
     renderLobbyModal();
+  });
+
+  dom.modalRoot.querySelector('#lobby-how-to-play')?.addEventListener('click', () => {
+    openRulesModal();
   });
 
   const closeLobby = () => {
@@ -2361,6 +2392,16 @@ function renderModal() {
     return;
   }
 
+  if (ui.activeModal === 'rules') {
+    dom.modalRoot.classList.remove('hidden');
+    renderRulesModal(dom.modalRoot, {
+      onClose: () => {
+        closeRulesModal();
+      },
+    });
+    return;
+  }
+
   if (mode !== 'online' && state.awaitingHandoff) {
     dom.modalRoot.classList.remove('hidden');
     renderHandoffCurtain();
@@ -2454,7 +2495,9 @@ function renderAll() {
 // ---------------- Global Modal Dismiss Handlers ----------------
 dom.modalRoot.addEventListener('click', (e) => {
   if (e.target !== dom.modalRoot) return;
-  if (ui.activeModal === 'trade' || ui.activeModal === 'skill') {
+  if (ui.activeModal === 'rules') {
+    closeRulesModal();
+  } else if (ui.activeModal === 'trade' || ui.activeModal === 'skill') {
     ui.activeModal = null;
     renderTopBar();
     renderModal();
@@ -2463,7 +2506,9 @@ dom.modalRoot.addEventListener('click', (e) => {
 
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (ui.activeModal === 'trade' || ui.activeModal === 'skill') {
+  if (ui.activeModal === 'rules') {
+    closeRulesModal();
+  } else if (ui.activeModal === 'trade' || ui.activeModal === 'skill') {
     ui.activeModal = null;
     renderTopBar();
     renderModal();
