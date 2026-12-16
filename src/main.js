@@ -8,13 +8,13 @@ import {
   getOwnedTiles,
   getTotalUnits,
   getWallCount,
-  getScoutCost,
+  canScoutHex,
   draftScoutHex,
   toggleCapitalRank,
   confirmCapitalRanks,
   claimCapitalTithe,
   merchantExchange,
-  sendScoutBird,
+  scoutHex,
   unlockSkillTier,
   buildOutpost,
   buildCity,
@@ -42,12 +42,6 @@ const RESOURCE_INFO = {
 };
 
 const RESOURCE_KEYS = ['food', 'wood', 'stone'];
-
-const RICHNESS_LABELS = {
-  rich: 'Rich',
-  standard: 'Standard',
-  barren: 'Barren',
-};
 
 // ---------------- DOM Containers ----------------
 const dom = {
@@ -155,17 +149,18 @@ function getActiveActionTargets() {
   return getValidMarchTargets(state, activePlayer.id, ui.actionFromHexId);
 }
 
-function formatResourceSummary(resource, richness) {
+function formatResourceSummary(resource) {
   if (!resource || resource === 'none') return 'Barren';
   const info = RESOURCE_INFO[resource] || RESOURCE_INFO.none;
-  const rich = RICHNESS_LABELS[richness] || richness || '';
-  return `${info.icon} ${info.label}${rich ? ` (${rich})` : ''}`;
+  return `${info.icon} ${info.label}`;
 }
 
-function formatBuildingLabel(building) {
-  if (building === 'capital') return '👑 Capital';
-  if (building === 'city') return '🏰 City';
-  if (building === 'outpost') return '🏠 Outpost';
+function formatBuildingLabel(building, isCapital = false) {
+  if (isCapital) {
+    return building === 'city' ? '👑 Capital City (+2)' : '👑 Capital Outpost (+1)';
+  }
+  if (building === 'city') return '🏰 City (+2)';
+  if (building === 'outpost') return '🏠 Outpost (+1)';
   return 'None';
 }
 
@@ -267,6 +262,12 @@ function renderTopBar() {
       ? `<span class="btn-badge" aria-label="${incomingTradeCount} incoming trade offers">${incomingTradeCount}</span>`
       : '';
 
+  const hasScoutBird = Boolean(activePlayer && hasSkill(activePlayer, 'scouting', 1));
+  const scoutBtnLabel = hasScoutBird ? 'Scout (Bird)' : 'Scout (On-Foot)';
+  const scoutBtnTitle = hasScoutBird
+    ? 'Click any hex to scout (1 Food adjacent On-Foot, or distance Food via Scout Bird)'
+    : 'Click an adjacent hex to On-Foot Scout (1 Food). Unlock Scouting T1 for long-range Scout Birds.';
+
   dom.topBar.innerHTML = `
     <div class="brand-block">
       <span class="brand-title">1459</span>
@@ -282,8 +283,9 @@ function renderTopBar() {
         type="button"
         id="btn-scout-bird"
         class="btn btn-dark${ui.scoutMode ? ' btn-active' : ''}"
+        title="${escapeHtml(scoutBtnTitle)}"
         ${!isPlaying || isCurtained ? 'disabled' : ''}
-      >Scout Bird</button>
+      >${scoutBtnLabel}</button>
 
       <button
         type="button"
@@ -354,7 +356,7 @@ function renderTopBar() {
     clearBoardModes();
     ui.outpostMode = next;
     if (next && getOutpostTargetIds().length === 0) {
-      setStatus('No adjacent revealed neutral hexes available. Send a Scout Bird first!', true);
+      setStatus('No adjacent revealed neutral hexes available. Scout an adjacent hex first!', true);
     } else {
       clearStatus();
     }
@@ -440,7 +442,10 @@ function renderPhaseBanner() {
     actionBtnHtml = `<button type="button" id="btn-banner-confirm-ranks" class="btn btn-wax btn-sm" style="margin-left:10px;" ${ranked.length === 3 ? '' : 'disabled'}>Lock In 3 Ranks</button>`;
   } else if (state.phase === 'playing' && activePlayer) {
     if (ui.scoutMode) {
-      text = `Scout Bird Mode: Click any hex to chart fresh ${state.year} Intel (costs Food by distance)`;
+      const hasBird = hasSkill(activePlayer, 'scouting', 1);
+      text = hasBird
+        ? `Scout Mode (Bird): Click any hex to chart fresh ${state.year} Intel (1🌾 adjacent, or distance Food by Bird)`
+        : `Scout Mode (On-Foot): Click an adjacent hex to chart fresh ${state.year} Intel (1🌾)`;
     } else if (ui.outpostMode) {
       text = `Outpost Mode: Click a highlighted adjacent neutral hex to settle (1🌾 1🪵)`;
     } else if (ui.wallEditHexId) {
@@ -482,11 +487,11 @@ function renderBoardLegend() {
     <span class="legend-item">🌾 Food</span>
     <span class="legend-item">🪵 Wood</span>
     <span class="legend-item">🪨 Stone</span>
-    <span class="legend-item">🏠 Outpost</span>
-    <span class="legend-item">🏰 City</span>
-    <span class="legend-item">🧱 Edge Wall</span>
-    <span class="legend-item">🛡/🏹/🐎 Units</span>
-    <span class="legend-item" style="color:var(--relic-purple);font-weight:700;">✦ Relic</span>
+    <span class="legend-item">🏠 Outpost (+1)</span>
+    <span class="legend-item">🏰 City (+2)</span>
+    <span class="legend-item">🧱 Hard-Block Wall</span>
+    <span class="legend-item">🛡/🏹/🐎/⚙ Units</span>
+    <span class="legend-item" style="color:var(--relic-purple);font-weight:700;">🦅/🏗/⚔ Ruins</span>
     <span class="legend-item" style="color:var(--gold-accent);font-weight:700;">★ Roll 7</span>
   `;
 }
@@ -762,7 +767,7 @@ function renderInspectorPanel() {
         const hexId = ranked[slot.idx];
         const card = hexId ? activePlayer.intelCards[hexId] : null;
         const summary = card
-          ? `<strong>${escapeHtml(card.label)}</strong> · ${escapeHtml(formatResourceSummary(card.resource, card.richness))}${card.diceNumber != null ? ` · Roll ${card.diceNumber}` : ''}`
+          ? `<strong>${escapeHtml(card.label)}</strong> · ${escapeHtml(formatResourceSummary(card.resource))}${card.diceNumber != null ? ` · Roll ${card.diceNumber}` : ''}`
           : `<span style="color:var(--ink-muted);font-style:italic;">Click a scouted hex...</span>`;
 
         return `
@@ -850,8 +855,8 @@ function renderInspectorPanel() {
       ? `<div style="grid-column:1 / -1;"><strong>Relic:</strong> ${escapeHtml(tile.relic.name)} (${tile.relic.claimed ? 'Claimed' : 'Unclaimed'})</div>`
       : '';
 
-    const hasEcon1 = hasSkill(activePlayer, 'economy', 1);
-    const hasFort1 = hasSkill(activePlayer, 'fortification', 1);
+    const hasConst1 = hasSkill(activePlayer, 'construction', 1);
+    const hasConst2 = hasSkill(activePlayer, 'construction', 2);
     const hasWar1 = hasSkill(activePlayer, 'warfare', 1);
     const hasWar2 = hasSkill(activePlayer, 'warfare', 2);
 
@@ -873,17 +878,17 @@ function renderInspectorPanel() {
     const isBombardingFromHere = ui.actionMode === 'bombard' && ui.actionFromHexId === tile.id;
     const isWallEditingHere = ui.wallEditHexId === tile.id;
 
-    const canUpgradeCity = tile.building !== 'city' && tile.building !== 'capital';
+    const canUpgradeCity = tile.building === 'outpost';
     const canBuildCityNow =
       isPlaying &&
       canUpgradeCity &&
-      hasEcon1 &&
+      hasConst2 &&
       canAfford(activePlayer.resources, BUILD_COSTS.city);
 
     const canBuildWallNow =
       isPlaying &&
       wallCount < 6 &&
-      hasFort1 &&
+      hasConst1 &&
       canAfford(activePlayer.resources, BUILD_COSTS.wallEdge);
 
     const compassHtml =
@@ -905,11 +910,11 @@ function renderInspectorPanel() {
         : '';
 
     const hints = [];
-    if (isPlaying && canUpgradeCity && !hasEcon1) {
-      hints.push('Economy T1 unlocks Cities.');
+    if (isPlaying && wallCount < 6 && !hasConst1) {
+      hints.push('Unlock Stone Walls (Construction T1).');
     }
-    if (isPlaying && wallCount < 6 && !hasFort1) {
-      hints.push('Fortification T1 unlocks Edge Walls.');
+    if (isPlaying && canUpgradeCity && !hasConst2) {
+      hints.push('Unlock Cities (Construction T2).');
     }
     if (isPlaying && !hasWar1) {
       hints.push('Warfare T1 unlocks Archers.');
@@ -923,10 +928,10 @@ function renderInspectorPanel() {
           <button type="button" class="btn btn-sm btn-gold" data-recruit="infantry" ${canRecruitInf ? '' : 'disabled'}>
             +1 🛡 Infantry (2🌾)
           </button>
-          <button type="button" class="btn btn-sm btn-gold" data-recruit="archers" ${canRecruitArc ? '' : 'disabled'} title="${hasWar1 ? 'Archers can bombard over walls' : 'Unlock Warfare Tier 1 (Archery Ranges)'}">
+          <button type="button" class="btn btn-sm btn-gold" data-recruit="archers" ${canRecruitArc ? '' : 'disabled'} title="${hasWar1 ? 'Archers can bombard over walls' : 'Unlock Archers (Warfare T1)'}">
             +1 🏹 Archers (1🌾 1🪵)${hasWar1 ? '' : ' 🔒'}
           </button>
-          <button type="button" class="btn btn-sm btn-gold" data-recruit="cavalry" ${canRecruitCav ? '' : 'disabled'} title="${hasWar2 ? 'Cavalry march 2 hexes & flank' : 'Unlock Warfare Tier 2 (Cavalry Stables)'}">
+          <button type="button" class="btn btn-sm btn-gold" data-recruit="cavalry" ${canRecruitCav ? '' : 'disabled'} title="${hasWar2 ? 'Cavalry march 2 hexes & flank' : 'Unlock Cavalry (Warfare T2)'}">
             +1 🐎 Cavalry (2🌾 1🪵)${hasWar2 ? '' : ' 🔒'}
           </button>
         </div>
@@ -940,12 +945,12 @@ function renderInspectorPanel() {
           </button>
           ${
             canUpgradeCity
-              ? `<button type="button" class="btn btn-sm" id="act-city" ${canBuildCityNow ? '' : 'disabled'}>Upgrade to City (2🪵 2🪨)${hasEcon1 ? '' : ' 🔒'}</button>`
+              ? `<button type="button" class="btn btn-sm" id="act-city" ${canBuildCityNow ? '' : 'disabled'} title="${hasConst2 ? 'Upgrade to a City (+2 yield on roll)' : 'Unlock Cities (Construction T2)'}">🏰 Upgrade ${tile.isCapital ? 'Capital' : 'Outpost'} to City (2🪵 2🪨)${hasConst2 ? '' : ' 🔒'}</button>`
               : ''
           }
           ${
             wallCount < 6
-              ? `<button type="button" class="btn btn-sm${isWallEditingHere ? ' btn-gold btn-active' : ''}" id="act-wall-edge" ${canBuildWallNow || isWallEditingHere ? '' : 'disabled'}>${isWallEditingHere ? 'Done Walling' : `🧱 Build Wall Edge (1🪨)${hasFort1 ? '' : ' 🔒'}`}</button>`
+              ? `<button type="button" class="btn btn-sm${isWallEditingHere ? ' btn-gold btn-active' : ''}" id="act-wall-edge" ${canBuildWallNow || isWallEditingHere ? '' : 'disabled'} title="${hasConst1 ? 'Build a directional hard-block Stone Wall (1 Stone)' : 'Unlock Stone Walls (Construction T1)'}">${isWallEditingHere ? 'Done Walling' : `🧱 Build Wall Edge (1🪨)${hasConst1 ? '' : ' 🔒'}`}</button>`
               : ''
           }
         </div>
@@ -966,9 +971,9 @@ function renderInspectorPanel() {
         <span style="color:${escapeHtml(activePlayer.color)};">Owned · Live</span>
       </div>
       <div class="inspector-meta">
-        <div><strong>Terrain:</strong> ${escapeHtml(formatResourceSummary(tile.resource, tile.richness))}</div>
+        <div><strong>Terrain:</strong> ${escapeHtml(formatResourceSummary(tile.resource))}</div>
         <div><strong>Roll:</strong> ${escapeHtml(rollText)}</div>
-        <div><strong>Settlement:</strong> ${escapeHtml(formatBuildingLabel(tile.building))}</div>
+        <div><strong>Settlement:</strong> ${escapeHtml(formatBuildingLabel(tile.building, tile.isCapital))}</div>
         <div><strong>Walls:</strong> 🧱 ${escapeHtml(wallText)}</div>
         <div style="grid-column:1 / -1;">
           <strong>Units:</strong> 🛡 ${units.infantry || 0} · 🏹 ${units.archers || 0} · 🐎 ${units.cavalry || 0}${escapeHtml(unitStatusSuffix)}
@@ -1048,14 +1053,28 @@ function renderInspectorPanel() {
 
   // Unowned hex: STRICT Fog of War — read ONLY from activePlayer.intelCards[tile.id]
   const card = activePlayer.intelCards[tile.id] || null;
-  const scoutCost = isPlaying ? getScoutCost(state, activePlayer.id, tile.id) : null;
-  const canScout = isPlaying && activePlayer.resources.food >= scoutCost;
+  const scoutCheck = isPlaying ? canScoutHex(state, activePlayer.id, tile.id) : null;
+  const hasScoutBird = hasSkill(activePlayer, 'scouting', 1);
+
+  let scoutBtnHtml = '';
+  let scoutLockHintHtml = '';
+  if (isPlaying && scoutCheck) {
+    if (scoutCheck.mode === 'foot') {
+      scoutBtnHtml = `<button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" ${scoutCheck.ok ? '' : 'disabled'} title="${escapeHtml(scoutCheck.error || 'Send an On-Foot Scout to this adjacent hex')}">🥾 On-Foot Scout (${scoutCheck.cost}🌾)</button>`;
+    } else if (scoutCheck.mode === 'bird' && hasScoutBird) {
+      scoutBtnHtml = `<button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" ${scoutCheck.ok ? '' : 'disabled'} title="${escapeHtml(scoutCheck.error || 'Dispatch a Scout Bird to this distant hex')}">🦅 Send Scout Bird (${scoutCheck.cost}🌾)</button>`;
+    } else {
+      scoutBtnHtml = `<button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" disabled title="Unlock Scout Bird (Scouting T1) to scout distant hexes">🦅 Scout Bird (${scoutCheck.cost}🌾) 🔒</button>`;
+      scoutLockHintHtml = `<div class="inspector-hint">Unlock Scout Bird (Scouting T1) to scout distant hexes</div>`;
+    }
+  }
 
   // Outpost eligibility: revealed neutral hex adjacent to owned territory
   const canBuildOutpostHere =
     isPlaying &&
     Boolean(card) &&
     !tile.ownerId &&
+    (!tile.unitOwnerId || tile.unitOwnerId === activePlayer.id) &&
     isAdjacentToOwned(tile, activePlayer.id);
   const canAffordOutpost = canAfford(activePlayer.resources, BUILD_COSTS.outpost);
 
@@ -1067,10 +1086,9 @@ function renderInspectorPanel() {
             ? `<button type="button" class="btn btn-sm btn-wax" id="act-build-outpost" ${canAffordOutpost ? '' : 'disabled'}>🏠 Build Outpost (1🌾 1🪵)</button>`
             : ''
         }
-        <button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" ${canScout ? '' : 'disabled'}>
-          Send Scout Bird (${scoutCost} 🌾)
-        </button>
+        ${scoutBtnHtml}
       </div>
+      ${scoutLockHintHtml}
     `
     : '';
 
@@ -1082,7 +1100,7 @@ function renderInspectorPanel() {
         ? `${card.diceNumber}${card.diceNumber === 7 ? ' ★ Prime' : ''}`
         : '—';
     const relicRow = card.relic
-      ? `<div style="grid-column:1 / -1;"><strong>Relic:</strong> ${escapeHtml(card.relic.name)} (${card.relic.claimed ? 'Claimed' : 'Unclaimed'})</div>`
+      ? `<div style="grid-column:1 / -1;"><strong>Ruin:</strong> ${escapeHtml(card.relic.name)} (${card.relic.claimed ? 'Claimed' : 'Unclaimed'})</div>`
       : '';
 
     dom.inspectorPanel.innerHTML = `
@@ -1095,10 +1113,10 @@ function renderInspectorPanel() {
         Snapshot from Year ${card.observedYear}${isStale ? ' · Stale' : ' · Fresh'}
       </div>
       <div class="inspector-meta">
-        <div><strong>Terrain:</strong> ${escapeHtml(formatResourceSummary(card.resource, card.richness))}</div>
+        <div><strong>Terrain:</strong> ${escapeHtml(formatResourceSummary(card.resource))}</div>
         <div><strong>Roll:</strong> ${escapeHtml(rollText)}</div>
         <div><strong>House:</strong> ${escapeHtml(snapOwner ? snapOwner.name : 'Unclaimed')}</div>
-        <div><strong>Settlement:</strong> ${escapeHtml(formatBuildingLabel(card.building))}</div>
+        <div><strong>Settlement:</strong> ${escapeHtml(formatBuildingLabel(card.building, card.isCapital))}</div>
         <div><strong>Walls:</strong> 🧱 ${escapeHtml(formatWallSummary(card.walls))}</div>
         <div><strong>Units:</strong> ${escapeHtml(formatUnitsSummary(card.units))}</div>
         ${relicRow}
@@ -1114,7 +1132,7 @@ function renderInspectorPanel() {
       </div>
       <div style="font-weight:700;color:var(--ink-mid);margin-bottom:4px;">Uncharted Fog</div>
       <div class="inspector-hint" style="margin-top:0;">
-        No cartographer's record exists for ${escapeHtml(tile.label)}. Dispatch a Scout Bird or march troops into it to chart it.
+        No cartographer's record exists for ${escapeHtml(tile.label)}. Scout it or march troops into it to chart it.
       </div>
       ${actionBtnsHtml}
     `;
@@ -1133,7 +1151,7 @@ function renderInspectorPanel() {
   });
 
   dom.inspectorPanel.querySelector('#act-scout-hex')?.addEventListener('click', () => {
-    const res = sendScoutBird(state, activePlayer.id, tile.id);
+    const res = scoutHex(state, activePlayer.id, tile.id);
     if (!res.ok) {
       setStatus(res.error, true);
     } else {
@@ -1195,7 +1213,7 @@ function handleSelectHex(hexId) {
 
   if (state.phase === 'playing') {
     if (ui.scoutMode) {
-      const res = sendScoutBird(state, activePlayer.id, hexId);
+      const res = scoutHex(state, activePlayer.id, hexId);
       if (!res.ok) {
         setStatus(res.error, true);
       } else {
