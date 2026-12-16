@@ -12,6 +12,13 @@ const RESOURCE_META = [
   { key: 'stone', label: 'Stone', icon: '🪨', color: 'var(--stone-color)' },
 ];
 
+const BRANCH_ICONS = {
+  economy: '🌾',
+  fortification: '🧱',
+  warfare: '⚔',
+  falconry: '🦅',
+};
+
 function escapeHtml(text) {
   return String(text ?? '')
     .replace(/&/g, '&amp;')
@@ -63,7 +70,9 @@ export function renderSkillTreeModal(container, state, viewOptions = {}, callbac
   ).join('');
 
   const branchesHtml = BRANCH_LIST.map((branch) => {
-    const relicClaimed = relicsClaimed.includes(branch.relicName);
+    const branchIcon = BRANCH_ICONS[branch.id] || '✦';
+    const relicClaimed =
+      relicsClaimed.includes(branch.relicName) || relicsClaimed.includes(branch.relicId);
     const nextNode = getNextTierNode(player, branch.id);
 
     const relicBadgeHtml = relicClaimed
@@ -108,7 +117,10 @@ export function renderSkillTreeModal(container, state, viewOptions = {}, callbac
       <section class="skill-branch" data-branch-id="${escapeHtml(branch.id)}">
         <div class="skill-branch-header" style="gap:8px;flex-wrap:wrap;align-items:flex-start;">
           <div>
-            <div style="font-weight:700;color:var(--ink-dark);">${escapeHtml(branch.name)}</div>
+            <div style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--ink-dark);">
+              <span aria-hidden="true">${branchIcon}</span>
+              <span>${escapeHtml(branch.name)}</span>
+            </div>
             <div style="font-family:var(--font-body);font-size:0.78rem;color:var(--ink-muted);margin-top:1px;">Costs: ${escapeHtml(branch.costTheme)}</div>
           </div>
           ${relicBadgeHtml}
@@ -133,8 +145,8 @@ export function renderSkillTreeModal(container, state, viewOptions = {}, callbac
             </span>
             ${stockpileHtml}
           </div>
-          <div style="font-size:0.86rem;font-style:italic;color:var(--ink-mid);line-height:1.35;flex:1 1 320px;">
-            Complementary costs: invest one resource to master another domain — or claim a hidden Branch Relic on the map to unlock its entire branch for free!
+          <div style="font-size:0.84rem;color:var(--ink-mid);line-height:1.4;flex:1 1 340px;">
+            <strong>Unit Unlocks:</strong> Infantry available Turn 1; Archers shoot over walls; Cavalry move 2 hexes · <strong>Branch Relics:</strong> Claim a map Relic to unlock its entire branch for free.
           </div>
         </div>
         <div class="trade-feedback" data-skill-feedback style="display:none;margin-top:0;margin-bottom:12px;"></div>
