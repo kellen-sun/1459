@@ -3,8 +3,8 @@ import {
   AXIAL_DIRS,
   getDirectionIndex,
   getNeighborIds,
-  getReachableHexIds,
   hexDistance,
+  oppositeDirection,
 } from './hex.js';
 import {
   SKILL_BRANCHES,
@@ -674,7 +674,7 @@ export function buildEdgeWall(state, playerId, hexId, edgeIndex) {
 }
 
 /**
- * Recruit a unit ('infantry' | 'archers' | 'cavalry') on an owned hex.
+ * Recruit a unit ('infantry' | 'archers' | 'cavalry' | 'siege') on an owned hex.
  */
 export function recruitUnit(state, playerId, hexId, unitType) {
   if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
@@ -688,16 +688,20 @@ export function recruitUnit(state, playerId, hexId, unitType) {
     return { ok: false, error: 'Invalid unit type.' };
   }
   if (unitType === 'archers' && !hasSkill(player, 'warfare', 1)) {
-    return { ok: false, error: 'Unlock Archery Ranges (Warfare Tier 1) to recruit Archers.' };
+    return { ok: false, error: 'Unlock Archers (Warfare Tier 1) to recruit Archers.' };
   }
   if (unitType === 'cavalry' && !hasSkill(player, 'warfare', 2)) {
-    return { ok: false, error: 'Unlock Cavalry Stables (Warfare Tier 2) to recruit Cavalry.' };
+    return { ok: false, error: 'Unlock Cavalry (Warfare Tier 2) to recruit Cavalry.' };
+  }
+  if (unitType === 'siege' && !hasSkill(player, 'warfare', 3)) {
+    return { ok: false, error: 'Unlock Siege Machine (Warfare Tier 3) to recruit Siege Machines.' };
   }
   if (!canAfford(player.resources, cost)) {
     return { ok: false, error: `Insufficient resources to recruit ${unitType}.` };
   }
 
   deductCost(player.resources, cost);
+  tile.unitOwnerId = playerId;
   tile.units[unitType] = (tile.units[unitType] || 0) + 1;
   player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
   addLog(
@@ -708,25 +712,64 @@ export function recruitUnit(state, playerId, hexId, unitType) {
 }
 
 /**
- * Returns valid march targets (1-hex for all units, plus 2-hex for Cavalry through unblocked hexes)
- * and valid Archer bombardment targets (adjacent enemy hexes).
+ * Returns true if moving from fromTile into adjacent toTile crosses an enemy hard-block Stone Wall
+ * on toTile's edge facing fromTile.
+ */
+export function isEdgeBlockedByEnemyWall(fromTile, toTile, playerId) {
+  if (!fromTile || !toTile) return false;
+  const dir = getDirectionIndex(fromTile, toTile);
+  const opp = oppositeDirection(dir);
+  if (dir < 0 || opp < 0) return false;
+  return Boolean(
+    toTile.ownerId &&
+      toTile.ownerId !== playerId &&
+      Array.isArray(toTile.walls) &&
+      toTile.walls[opp] === true
+  );
+}
+
+/**
+ * Returns valid march targets (1-hex for all units respecting hard-block walls unless Siege is present,
+ * plus 2-hex for Cavalry through unblocked, unwalled hexes)
+ * and valid Archer bombardment targets (adjacent enemy hexes, shooting over walls).
  */
 export function getValidMarchTargets(state, playerId, fromHexId) {
   if (state.phase !== 'playing') return { moveTargets: [], bombardTargets: [] };
   const from = state.tiles[fromHexId];
-  if (!from || from.ownerId !== playerId) return { moveTargets: [], bombardTargets: [] };
+  if (!from || from.unitOwnerId !== playerId || getTotalUnits(from.units) <= 0) {
+    return { moveTargets: [], bombardTargets: [] };
+  }
 
-  let moveTargets = [];
-  if (getTotalUnits(from.units) > 0 && !from.movedThisYear) {
+  const moveSet = new Set();
+  if (!from.movedThisYear) {
+    const hasSiege = (from.units.siege || 0) > 0;
+    const neighbors = getNeighborIds(from.q, from.r, state.tiles);
+
+    for (const nid of neighbors) {
+      const target = state.tiles[nid];
+      if (!hasSiege && isEdgeBlockedByEnemyWall(from, target, playerId)) {
+        continue; // Hard-blocked by enemy wall
+      }
+      moveSet.add(nid);
+    }
+
+    // Cavalry 2-hex movement: both steps must avoid enemy walls, and intermediate hex must have no enemy units or settlement
     if ((from.units.cavalry || 0) > 0) {
-      moveTargets = getReachableHexIds(
-        fromHexId,
-        2,
-        state.tiles,
-        (t) => !t.ownerId || t.ownerId === playerId
-      );
-    } else {
-      moveTargets = getNeighborIds(from.q, from.r, state.tiles);
+      for (const midId of neighbors) {
+        const mid = state.tiles[midId];
+        const midHasEnemySettlement = Boolean(mid.ownerId && mid.ownerId !== playerId);
+        const midHasEnemyUnits = Boolean(mid.unitOwnerId && mid.unitOwnerId !== playerId);
+        if (midHasEnemySettlement || midHasEnemyUnits) continue;
+        if (isEdgeBlockedByEnemyWall(from, mid, playerId)) continue;
+
+        const secondStepIds = getNeighborIds(mid.q, mid.r, state.tiles);
+        for (const destId of secondStepIds) {
+          const dest = state.tiles[destId];
+          if (hexDistance(from, dest) !== 2) continue;
+          if (isEdgeBlockedByEnemyWall(mid, dest, playerId)) continue; // Cavalry cannot jump walls
+          moveSet.add(destId);
+        }
+      }
     }
   }
 
@@ -734,16 +777,18 @@ export function getValidMarchTargets(state, playerId, fromHexId) {
   if ((from.units.archers || 0) > 0 && !from.bombardedThisYear) {
     bombardTargets = getNeighborIds(from.q, from.r, state.tiles).filter((nid) => {
       const t = state.tiles[nid];
-      return Boolean(t.ownerId) && t.ownerId !== playerId;
+      const hasEnemyUnits = Boolean(t.unitOwnerId && t.unitOwnerId !== playerId);
+      const hasEnemySettlement = Boolean(t.ownerId && t.ownerId !== playerId);
+      return hasEnemyUnits || hasEnemySettlement;
     });
   }
 
-  return { moveTargets, bombardTargets };
+  return { moveTargets: [...moveSet], bombardTargets };
 }
 
 /**
- * Archer ranged bombardment from an adjacent owned hex (1 hex away).
- * Shoots over walls — ignores directional wall defense!
+ * Archer ranged bombardment from an adjacent hex occupied by friendly Archers (1 hex away).
+ * Shoots over walls — ignores hard-block walls!
  */
 export function bombardHex(state, playerId, fromHexId, toHexId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Not in active play.' };
@@ -752,7 +797,7 @@ export function bombardHex(state, playerId, fromHexId, toHexId) {
   const to = state.tiles[toHexId];
 
   if (!player || !from || !to) return { ok: false, error: 'Invalid hexes.' };
-  if (from.ownerId !== playerId) return { ok: false, error: 'Must own the firing hex.' };
+  if (from.unitOwnerId !== playerId) return { ok: false, error: 'Must have friendly units on the firing hex.' };
   if ((from.units.archers || 0) <= 0) {
     return { ok: false, error: 'No Archers available on source hex.' };
   }
@@ -762,24 +807,34 @@ export function bombardHex(state, playerId, fromHexId, toHexId) {
   if (hexDistance(from, to) !== 1) {
     return { ok: false, error: 'Archers can only bombard adjacent enemy hexes (1 hex away).' };
   }
-  if (!to.ownerId || to.ownerId === playerId) {
-    return { ok: false, error: 'Target must be an enemy-owned hex.' };
+
+  const enemyId =
+    to.unitOwnerId && to.unitOwnerId !== playerId
+      ? to.unitOwnerId
+      : to.ownerId && to.ownerId !== playerId
+        ? to.ownerId
+        : null;
+  if (!enemyId) {
+    return { ok: false, error: 'Target must contain enemy units or an enemy settlement.' };
   }
 
-  const defender = getPlayerById(state, to.ownerId);
+  const defender = getPlayerById(state, enemyId);
   const atkRoll = roll2d6();
   const defRoll = roll2d6();
   const archerCount = from.units.archers;
   const defUnits = getTotalUnits(to.units);
 
   const atk = atkRoll.sum + archerCount * 2;
-  const def = defRoll.sum + defUnits; // Ignores wall defense!
+  const def = defRoll.sum + defUnits; // Ignores walls!
 
   let actualLosses = 0;
   if (atk > def) {
     const margin = atk - def;
     const rawLosses = margin >= 4 ? 2 : 1;
-    actualLosses = applyUnitLosses(to.units, rawLosses, ['infantry', 'archers', 'cavalry']);
+    actualLosses = applyUnitLosses(to.units, rawLosses, ['infantry', 'archers', 'cavalry', 'siege']);
+    if (getTotalUnits(to.units) === 0) {
+      to.unitOwnerId = null;
+    }
   }
 
   from.bombardedThisYear = true;
@@ -805,9 +860,9 @@ export function bombardHex(state, playerId, fromHexId, toHexId) {
 
 /**
  * March units from fromHexId to toHexId.
- * - Distance 1: entire stack moves together.
- * - Distance 2: Cavalry-only raid through an unblocked (neutral/friendly) intermediate hex.
- * Handles reinforcement, neutral claim, Relic capture, and directional-wall 2d6 combat.
+ * - Distance 1: entire stack moves together (blocked by enemy walls unless Siege is present).
+ * - Distance 2: Cavalry-only raid through an unblocked, unwalled intermediate hex.
+ * Handles reinforcement, neutral occupation (NO auto-claim!), Ruin capture, Siege wall-breaking, and 2d6 combat.
  */
 export function marchArmy(state, playerId, fromHexId, toHexId) {
   if (state.phase !== 'playing') return { ok: false, error: 'Not in active play.' };
@@ -816,7 +871,7 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
   const to = state.tiles[toHexId];
 
   if (!player || !from || !to) return { ok: false, error: 'Invalid hexes.' };
-  if (from.ownerId !== playerId || getTotalUnits(from.units) <= 0) {
+  if (from.unitOwnerId !== playerId || getTotalUnits(from.units) <= 0) {
     return { ok: false, error: 'No units available on source hex.' };
   }
   if (from.movedThisYear) {
@@ -830,15 +885,22 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
 
   let moving;
   let remaining;
-  let entryTile = from;
+  let stepFrom = from;
 
   if (dist === 1) {
     moving = {
       infantry: from.units.infantry || 0,
       archers: from.units.archers || 0,
       cavalry: from.units.cavalry || 0,
+      siege: from.units.siege || 0,
     };
     remaining = emptyUnits();
+    if (isEdgeBlockedByEnemyWall(from, to, playerId) && moving.siege === 0) {
+      return {
+        ok: false,
+        error: 'Blocked by an enemy Stone Wall! Go around, bombard with Archers, or bring a Siege Machine.',
+      };
+    }
   } else {
     if ((from.units.cavalry || 0) <= 0) {
       return { ok: false, error: 'Only Cavalry can march 2 hexes in a year.' };
@@ -846,35 +908,52 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
     const passableMids = getNeighborIds(from.q, from.r, state.tiles)
       .map((nid) => state.tiles[nid])
       .filter(
-        (mid) => hexDistance(mid, to) === 1 && (!mid.ownerId || mid.ownerId === playerId)
+        (mid) =>
+          hexDistance(mid, to) === 1 &&
+          (!mid.ownerId || mid.ownerId === playerId) &&
+          (!mid.unitOwnerId || mid.unitOwnerId === playerId) &&
+          !isEdgeBlockedByEnemyWall(from, mid, playerId)
       );
     if (passableMids.length === 0) {
       return { ok: false, error: 'No unblocked path for Cavalry to march 2 hexes.' };
     }
-    entryTile = passableMids[0];
-    if (to.ownerId && to.ownerId !== playerId) {
-      const unwalledMid = passableMids.find((mid) => {
-        const edge = getDirectionIndex(to, mid);
-        return edge >= 0 && !to.walls[edge];
-      });
-      if (unwalledMid) entryTile = unwalledMid;
+    const unwalledMid = passableMids.find((mid) => !isEdgeBlockedByEnemyWall(mid, to, playerId));
+    if (!unwalledMid) {
+      return {
+        ok: false,
+        error: 'Blocked by an enemy Stone Wall! Go around, bombard with Archers, or bring a Siege Machine.',
+      };
     }
-    moving = { infantry: 0, archers: 0, cavalry: from.units.cavalry };
+    stepFrom = unwalledMid;
+    moving = { infantry: 0, archers: 0, cavalry: from.units.cavalry, siege: 0 };
     remaining = {
       infantry: from.units.infantry || 0,
       archers: from.units.archers || 0,
       cavalry: 0,
+      siege: from.units.siege || 0,
     };
   }
 
-  // Case 1: Friendly hex -> merge armies
-  if (to.ownerId === playerId) {
+  const enemyOwnerId =
+    to.unitOwnerId && to.unitOwnerId !== playerId
+      ? to.unitOwnerId
+      : to.ownerId && to.ownerId !== playerId
+        ? to.ownerId
+        : null;
+
+  // Case 1: Friendly settlement or neutral hex already occupied by friendly troops -> merge armies
+  if (!enemyOwnerId && (to.ownerId === playerId || to.unitOwnerId === playerId)) {
     to.units.infantry += moving.infantry;
     to.units.archers += moving.archers;
     to.units.cavalry += moving.cavalry;
+    to.units.siege += moving.siege;
+    to.unitOwnerId = playerId;
     from.units = remaining;
+    if (getTotalUnits(remaining) === 0) {
+      from.unitOwnerId = null;
+      from.movedThisYear = true;
+    }
     to.movedThisYear = true;
-    if (getTotalUnits(remaining) === 0) from.movedThisYear = true;
     player.intelCards[toHexId] = createIntelSnapshot(to, state.year);
     player.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
     addLog(
@@ -884,68 +963,74 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
     return { ok: true, outcome: 'reinforce' };
   }
 
-  // Case 2: Neutral hex -> claim territory & reveal fresh intel
-  if (!to.ownerId) {
-    to.ownerId = playerId;
+  // Case 2: Unoccupied neutral hex -> occupy & reveal WITHOUT auto-claiming ownerId/building!
+  if (!enemyOwnerId && !to.ownerId) {
+    to.unitOwnerId = playerId;
     to.units = { ...moving };
     from.units = remaining;
+    if (getTotalUnits(remaining) === 0) {
+      from.unitOwnerId = null;
+      from.movedThisYear = true;
+    }
     to.movedThisYear = true;
-    if (getTotalUnits(remaining) === 0) from.movedThisYear = true;
     claimRelicIfPresent(state, player, to);
     player.intelCards[toHexId] = createIntelSnapshot(to, state.year);
     player.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
     addLog(
       state,
-      `${player.name} marched ${dist === 2 ? 'Cavalry ' : ''}into uncharted ${to.label} and claimed it.`
+      `${player.name} marched ${dist === 2 ? 'Cavalry ' : ''}into neutral ${to.label} and stationed troops there.`
     );
-    return { ok: true, outcome: 'claim' };
+    return { ok: true, outcome: 'occupy' };
   }
 
-  // Case 3: Enemy hex -> Directional-Wall 2d6 Combat!
-  const defender = getPlayerById(state, to.ownerId);
+  // Case 3: Enemy hex (enemy settlement and/or enemy units) -> Hard-Block / Siege Breach + 2d6 Combat!
+  const defender = getPlayerById(state, enemyOwnerId);
+  const dir = getDirectionIndex(stepFrom, to);
+  const opp = oppositeDirection(dir);
+  const hitWall = isEdgeBlockedByEnemyWall(stepFrom, to, playerId);
+
+  if (hitWall && moving.siege === 0) {
+    return {
+      ok: false,
+      error: 'Blocked by an enemy Stone Wall! Go around, bombard with Archers, or bring a Siege Machine.',
+    };
+  }
+
+  let wallBreached = false;
+  if (hitWall && moving.siege > 0) {
+    to.walls[opp] = false;
+    wallBreached = true;
+    addLog(
+      state,
+      `🪨 ${player.name}'s Siege Machine smashed through the ${AXIAL_DIRS[opp].name} Stone Wall at ${to.label}!`
+    );
+  }
+
   const atkRoll = roll2d6();
   const defRoll = roll2d6();
 
-  // Exact crossed edge on the defending hex
-  const incomingEdge = getDirectionIndex(to, entryTile);
-  const hitWall = incomingEdge >= 0 && Boolean(to.walls[incomingEdge]);
-
-  // Flanking: count other adjacent friendly hexes with units
+  // Flanking: +1 per other adjacent hex with friendly units
   const toNeighbors = getNeighborIds(to.q, to.r, state.tiles);
   const flankingHexes = toNeighbors.filter(
     (nid) =>
       nid !== fromHexId &&
-      state.tiles[nid].ownerId === playerId &&
+      state.tiles[nid].unitOwnerId === playerId &&
       getTotalUnits(state.tiles[nid].units) > 0
   ).length;
-  const flankBonus = flankingHexes * (moving.cavalry > 0 ? 2 : 1);
 
-  const unitPower = moving.infantry * 1 + moving.archers * 1 + moving.cavalry * 1.5;
-  const cavWallPenalty = hitWall && moving.cavalry > 0 ? 1 : 0;
-  const atkTotal = atkRoll.sum + unitPower + flankBonus - cavWallPenalty;
+  const unitPower =
+    moving.infantry * 1 +
+    moving.archers * 1 +
+    moving.cavalry * 1.5 +
+    moving.siege * 2;
+  const atkTotal = atkRoll.sum + unitPower + flankingHexes;
 
-  // Defense bonuses: Crossed Wall Edge (+2), Capital (+2), Watchtowers (+1 per adjacent walled friendly hex), Citadel (+3)
   const totalDefUnits = getTotalUnits(to.units);
-  const wallBonus = hitWall ? 2 : 0;
-  const capitalBonus = to.building === 'capital' ? 2 : 0;
-  const watchtowerBonus = hasSkill(defender, 'fortification', 2)
-    ? toNeighbors.filter(
-        (nid) => state.tiles[nid].ownerId === defender.id && getWallCount(state.tiles[nid].walls) > 0
-      ).length
-    : 0;
-  const citadelBonus =
-    hasSkill(defender, 'fortification', 3) &&
-    (to.building === 'capital' || to.building === 'city')
-      ? 3
-      : 0;
+  const capitalBonus = to.isCapital ? 2 : 0;
+  const defTotal = defRoll.sum + totalDefUnits + capitalBonus;
 
-  // Siegecraft ignores up to 2 points of enemy Wall & Citadel defense
-  const siegeNegation = hasSkill(player, 'warfare', 3) ? Math.min(2, wallBonus + citadelBonus) : 0;
-  const defBonus = Math.max(0, wallBonus + capitalBonus + watchtowerBonus + citadelBonus - siegeNegation);
-  const defTotal = defRoll.sum + totalDefUnits + defBonus;
-
-  const edgeNote = hitWall ? ` [Wall ${AXIAL_DIRS[incomingEdge].name}]` : '';
-  const summary = `Battle at ${to.label}${edgeNote}: ${player.name} (${atkRoll.sum} + ${unitPower} pwr + ${flankBonus} flank${cavWallPenalty ? ' - 1 wall' : ''} = ${atkTotal}) vs ${defender.name} (${defRoll.sum} + ${totalDefUnits} units + ${defBonus} def = ${defTotal})`;
+  const breachNote = wallBreached ? ` [Wall ${AXIAL_DIRS[opp].name} Breached]` : '';
+  const summary = `Battle at ${to.label}${breachNote}: ${player.name} (${atkRoll.sum} + ${unitPower} pwr + ${flankingHexes} flank = ${atkTotal}) vs ${defender ? defender.name : 'Enemy'} (${defRoll.sum} + ${totalDefUnits} units${capitalBonus ? ' + 2 capital' : ''} = ${defTotal})`;
 
   const movingCount = getTotalUnits(moving);
 
@@ -953,50 +1038,68 @@ export function marchArmy(state, playerId, fromHexId, toHexId) {
     // Attacker wins!
     const margin = atkTotal - defTotal;
     const atkLosses = margin >= 4 ? 0 : Math.min(movingCount - 1, 1);
-    applyUnitLosses(moving, atkLosses, ['infantry', 'cavalry', 'archers']);
+    applyUnitLosses(moving, atkLosses, ['infantry', 'cavalry', 'archers', 'siege']);
     const survivors = getTotalUnits(moving);
-    const wasCapital = to.building === 'capital';
+    const wasCapital = Boolean(to.isCapital);
 
     from.units = remaining;
-    if (getTotalUnits(remaining) === 0) from.movedThisYear = true;
-    to.ownerId = playerId;
+    if (getTotalUnits(remaining) === 0) {
+      from.unitOwnerId = null;
+      from.movedThisYear = true;
+    }
+
+    if (to.ownerId && to.ownerId !== playerId) {
+      to.ownerId = playerId;
+    }
+    to.unitOwnerId = playerId;
     to.units = { ...moving };
     to.movedThisYear = true;
     to.bombardedThisYear = false;
     if (wasCapital) {
-      to.building = 'city';
+      to.isCapital = false;
     }
 
     claimRelicIfPresent(state, player, to);
     player.intelCards[toHexId] = createIntelSnapshot(to, state.year);
     player.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
-    defender.intelCards[toHexId] = createIntelSnapshot(to, state.year);
+    if (defender) {
+      defender.intelCards[toHexId] = createIntelSnapshot(to, state.year);
+    }
     addLog(state, `⚔ ${summary} — ${player.name} VICTORY! (${survivors} survived)`);
 
-    if (wasCapital) {
+    if (wasCapital && defender) {
       eliminatePlayer(state, defender, player);
     }
-    return { ok: true, outcome: 'victory', hitWall, summary };
+    return { ok: true, outcome: 'victory', hitWall, wallBreached, summary };
   } else {
     // Defender holds!
     const atkLosses = Math.max(1, Math.ceil(movingCount / 2));
-    const actualAtkLosses = applyUnitLosses(moving, atkLosses, ['infantry', 'cavalry', 'archers']);
+    const actualAtkLosses = applyUnitLosses(moving, atkLosses, ['infantry', 'cavalry', 'archers', 'siege']);
     from.units = {
       infantry: remaining.infantry + moving.infantry,
       archers: remaining.archers + moving.archers,
       cavalry: remaining.cavalry + moving.cavalry,
+      siege: remaining.siege + moving.siege,
     };
+    if (getTotalUnits(from.units) === 0) {
+      from.unitOwnerId = null;
+    }
     from.movedThisYear = true;
 
     const defLosses = totalDefUnits > 0 && defTotal - atkTotal <= 2 ? 1 : 0;
-    applyUnitLosses(to.units, defLosses, ['infantry', 'cavalry', 'archers']);
+    applyUnitLosses(to.units, defLosses, ['infantry', 'cavalry', 'archers', 'siege']);
+    if (getTotalUnits(to.units) === 0) {
+      to.unitOwnerId = null;
+    }
 
     player.intelCards[toHexId] = createIntelSnapshot(to, state.year);
     player.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
-    defender.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
-    defender.intelCards[toHexId] = createIntelSnapshot(to, state.year);
-    addLog(state, `🛡 ${summary} — ${defender.name} HELD! (Attacker lost ${actualAtkLosses})`);
-    return { ok: true, outcome: 'defeat', hitWall, summary };
+    if (defender) {
+      defender.intelCards[fromHexId] = createIntelSnapshot(from, state.year);
+      defender.intelCards[toHexId] = createIntelSnapshot(to, state.year);
+    }
+    addLog(state, `🛡 ${summary} — ${defender ? defender.name : 'Defender'} HELD! (Attacker lost ${actualAtkLosses})`);
+    return { ok: true, outcome: 'defeat', hitWall, wallBreached, summary };
   }
 }
 
@@ -1004,10 +1107,14 @@ function eliminatePlayer(state, loser, conqueror) {
   loser.eliminated = true;
   loser.capitalHexId = null;
 
-  // Remaining non-captured tiles of the eliminated player become neutral
+  // Remaining non-captured tiles and units of the eliminated player become neutral
   for (const tile of Object.values(state.tiles)) {
     if (tile.ownerId === loser.id) {
       tile.ownerId = null;
+      tile.isCapital = false;
+    }
+    if (tile.unitOwnerId === loser.id) {
+      tile.unitOwnerId = null;
       tile.units = emptyUnits();
     }
   }
