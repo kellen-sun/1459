@@ -250,6 +250,49 @@ function buildDefs() {
   );
   defs.appendChild(stalePattern);
 
+  // WEGO Queued Order arrowhead markers
+  const marchMarker = svgEl('marker', {
+    id: 'arrow-march',
+    viewBox: '0 0 10 10',
+    refX: 7.5,
+    refY: 5,
+    markerWidth: 6.5,
+    markerHeight: 6.5,
+    orient: 'auto-start-reverse',
+    markerUnits: 'strokeWidth',
+  });
+  marchMarker.appendChild(
+    svgEl('path', {
+      d: 'M 0.5 1.2 L 8.8 5 L 0.5 8.8 L 2.4 5 Z',
+      fill: '#2d7a47',
+      stroke: '#f4e3b2',
+      'stroke-width': 0.85,
+      'stroke-linejoin': 'round',
+    })
+  );
+  defs.appendChild(marchMarker);
+
+  const bombardMarker = svgEl('marker', {
+    id: 'arrow-bombard',
+    viewBox: '0 0 10 10',
+    refX: 7.5,
+    refY: 5,
+    markerWidth: 6.5,
+    markerHeight: 6.5,
+    orient: 'auto-start-reverse',
+    markerUnits: 'strokeWidth',
+  });
+  bombardMarker.appendChild(
+    svgEl('path', {
+      d: 'M 0.5 1.2 L 8.8 5 L 0.5 8.8 L 2.4 5 Z',
+      fill: '#b82920',
+      stroke: '#fff3e6',
+      'stroke-width': 0.8,
+      'stroke-linejoin': 'round',
+    })
+  );
+  defs.appendChild(bombardMarker);
+
   return defs;
 }
 
@@ -854,6 +897,273 @@ function renderFogHex(group, pos, label, isAngled) {
 }
 
 /**
+ * Renders the active viewer's own queued WEGO orders above the hex grid
+ * (march arrows, bombard arcs, outpost previews, and wall edge previews).
+ * Strictly reads ONLY `viewer.queuedOrders` — never rivals' orders.
+ */
+function renderQueuedOrdersLayer(viewer, posById, isAngled) {
+  const orders = Array.isArray(viewer?.queuedOrders) ? viewer.queuedOrders : [];
+  const layer = svgEl('g', {
+    class: 'queued-orders-layer',
+    'pointer-events': 'none',
+  });
+
+  if (orders.length === 0) return layer;
+
+  for (const order of orders) {
+    if (!order || !order.type) continue;
+
+    if (order.type === 'march') {
+      const from = posById.get(order.fromHexId);
+      const to = posById.get(order.toHexId);
+      if (!from || !to) continue;
+
+      const dx = to.cx - from.cx;
+      const dy = to.cy - from.cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) continue;
+
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const startInset = Math.min(10 * from.scale, dist * 0.22);
+      const endInset = Math.min(13 * to.scale, dist * 0.26);
+      const sx = from.cx + ux * startInset;
+      const sy = from.cy + uy * startInset;
+      const ex = to.cx - ux * endInset;
+      const ey = to.cy - uy * endInset;
+
+      // Subtle curve so overlapping or adjacent arrows stay readable
+      const nx = -uy;
+      const ny = ux;
+      const bend = Math.min(11, dist * 0.12);
+      const mx = (sx + ex) / 2 + nx * bend;
+      const my = (sy + ey) / 2 + ny * bend;
+      const d = `M ${sx.toFixed(2)} ${sy.toFixed(2)} Q ${mx.toFixed(2)} ${my.toFixed(2)} ${ex.toFixed(2)} ${ey.toFixed(2)}`;
+
+      const marchGroup = svgEl('g', { class: 'queued-order queued-order-march' });
+      // Subtle parchment halo behind arrow for crisp contrast
+      marchGroup.appendChild(
+        svgEl('path', {
+          d,
+          fill: 'none',
+          stroke: 'rgba(248, 242, 228, 0.85)',
+          'stroke-width': 6,
+          'stroke-linecap': 'round',
+        })
+      );
+      marchGroup.appendChild(
+        svgEl('path', {
+          d,
+          fill: 'none',
+          stroke: '#2d7a47',
+          'stroke-width': 3,
+          'stroke-linecap': 'round',
+          'marker-end': 'url(#arrow-march)',
+        })
+      );
+      layer.appendChild(marchGroup);
+    } else if (order.type === 'bombard') {
+      const from = posById.get(order.fromHexId);
+      const to = posById.get(order.toHexId);
+      if (!from || !to) continue;
+
+      const dx = to.cx - from.cx;
+      const dy = to.cy - from.cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) continue;
+
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const startInset = Math.min(9 * from.scale, dist * 0.2);
+      const endInset = Math.min(13 * to.scale, dist * 0.25);
+      const sx = from.cx + ux * startInset;
+      const sy = from.cy + uy * startInset;
+      const ex = to.cx - ux * endInset;
+      const ey = to.cy - uy * endInset;
+
+      // High ballistic arc lifted upward in screen Y
+      const lift = Math.max(20, dist * 0.25);
+      const mx = (sx + ex) / 2;
+      const my = (sy + ey) / 2 - lift;
+      const d = `M ${sx.toFixed(2)} ${sy.toFixed(2)} Q ${mx.toFixed(2)} ${my.toFixed(2)} ${ex.toFixed(2)} ${ey.toFixed(2)}`;
+
+      // Midpoint of quadratic Bezier at t = 0.5
+      const midX = 0.25 * sx + 0.5 * mx + 0.25 * ex;
+      const midY = 0.25 * sy + 0.5 * my + 0.25 * ey;
+      const avgScale = (from.scale + to.scale) / 2;
+
+      const bombardGroup = svgEl('g', { class: 'queued-order queued-order-bombard' });
+      bombardGroup.appendChild(
+        svgEl('path', {
+          d,
+          fill: 'none',
+          stroke: 'rgba(248, 242, 228, 0.8)',
+          'stroke-width': 5.2,
+          'stroke-linecap': 'round',
+        })
+      );
+      bombardGroup.appendChild(
+        svgEl('path', {
+          d,
+          fill: 'none',
+          stroke: '#b82920',
+          'stroke-width': 2.6,
+          'stroke-dasharray': '5 3',
+          'stroke-linecap': 'round',
+          'marker-end': 'url(#arrow-bombard)',
+        })
+      );
+
+      // Midpoint 🏹 dot badge
+      const midBadge = svgEl('g', {
+        transform: detailTransform(midX, midY, avgScale),
+      });
+      midBadge.appendChild(
+        svgEl('circle', {
+          cx: 0,
+          cy: 0,
+          r: 8.2,
+          fill: '#fff5ec',
+          stroke: '#b82920',
+          'stroke-width': 1.4,
+        })
+      );
+      midBadge.appendChild(
+        svgEl(
+          'text',
+          {
+            x: 0,
+            y: 0.4,
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+            'font-size': 9.2,
+          },
+          '🏹'
+        )
+      );
+      bombardGroup.appendChild(midBadge);
+      layer.appendChild(bombardGroup);
+    } else if (order.type === 'outpost') {
+      const target = posById.get(order.hexId);
+      if (!target) continue;
+
+      const outpostGroup = svgEl('g', { class: 'queued-order queued-order-outpost' });
+      outpostGroup.appendChild(
+        svgEl('polygon', {
+          points: isoHexPolygonPoints(target.rawX, target.rawY, HEX_SIZE - 3.2, isAngled),
+          fill: 'rgba(224, 176, 67, 0.14)',
+          stroke: '#d4a238',
+          'stroke-width': (2.4 * target.scale).toFixed(2),
+          'stroke-dasharray': `${(5 * target.scale).toFixed(2)} ${(3 * target.scale).toFixed(2)}`,
+          'stroke-linejoin': 'round',
+        })
+      );
+
+      const badge = svgEl('g', {
+        transform: detailTransform(target.cx, target.cy, target.scale),
+      });
+      const badgeX = -17;
+      const badgeY = isAngled ? -10 : -14.5;
+      badge.appendChild(
+        svgEl('rect', {
+          x: badgeX - 13,
+          y: badgeY - 7.5,
+          width: 26,
+          height: 15,
+          rx: 6.5,
+          ry: 6.5,
+          fill: '#fef3cf',
+          stroke: '#b57f14',
+          'stroke-width': 1.25,
+        })
+      );
+      badge.appendChild(
+        svgEl(
+          'text',
+          {
+            x: badgeX,
+            y: badgeY + 0.4,
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+            'font-family': 'Cinzel, Georgia, serif',
+            'font-size': 8.8,
+            'font-weight': 800,
+            fill: '#5c3b08',
+          },
+          '🏠?'
+        )
+      );
+      outpostGroup.appendChild(badge);
+      layer.appendChild(outpostGroup);
+    } else if (order.type === 'wall') {
+      const target = posById.get(order.hexId);
+      if (
+        !target ||
+        !Number.isInteger(order.edgeIndex) ||
+        order.edgeIndex < 0 ||
+        order.edgeIndex > 5
+      ) {
+        continue;
+      }
+
+      const seg = isoHexEdgeSegment(
+        target.rawX,
+        target.rawY,
+        HEX_SIZE * 0.92,
+        order.edgeIndex,
+        isAngled
+      );
+
+      const wallGroup = svgEl('g', {
+        class: 'queued-order queued-order-wall',
+        'data-edge': order.edgeIndex,
+      });
+      // Soft glowing amber halo
+      wallGroup.appendChild(
+        svgEl('line', {
+          x1: seg.x1,
+          y1: seg.y1,
+          x2: seg.x2,
+          y2: seg.y2,
+          stroke: 'rgba(245, 176, 46, 0.5)',
+          'stroke-width': (8.4 * target.scale).toFixed(2),
+          'stroke-linecap': 'round',
+        })
+      );
+      // Dashed glowing amber wall bar
+      wallGroup.appendChild(
+        svgEl('line', {
+          x1: seg.x1,
+          y1: seg.y1,
+          x2: seg.x2,
+          y2: seg.y2,
+          stroke: '#e59a16',
+          'stroke-width': (4.6 * target.scale).toFixed(2),
+          'stroke-dasharray': `${(5 * target.scale).toFixed(2)} ${(3 * target.scale).toFixed(2)}`,
+          'stroke-linecap': 'butt',
+        })
+      );
+      // Crisp sunlit inner crest
+      wallGroup.appendChild(
+        svgEl('line', {
+          x1: seg.x1,
+          y1: seg.y1,
+          x2: seg.x2,
+          y2: seg.y2,
+          stroke: '#fff4cf',
+          'stroke-width': (1.7 * target.scale).toFixed(2),
+          'stroke-dasharray': `${(5 * target.scale).toFixed(2)} ${(3 * target.scale).toFixed(2)}`,
+          'stroke-linecap': 'butt',
+        })
+      );
+      layer.appendChild(wallGroup);
+    }
+  }
+
+  return layer;
+}
+
+/**
  * Renders the interactive 61-hex cartographer SVG board with strict per-player Fog of War,
  * angled 2.5D tabletop perspective, decluttered tiles, and 6-side directional walls.
  *
@@ -1240,6 +1550,9 @@ export function renderHexBoard(container, state, viewOptions = {}, callbacks = {
   }
 
   svg.appendChild(gridGroup);
+
+  const posById = new Map(positioned.map((p) => [p.tile.id, p]));
+  svg.appendChild(renderQueuedOrdersLayer(viewer, posById, isAngled));
 
   container.innerHTML = '';
   container.appendChild(svg);
