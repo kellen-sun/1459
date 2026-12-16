@@ -14,6 +14,7 @@ This repository uses a **PM + Concurrent Sub-Agent** workflow. Both the primary 
 * **Always use isolated git worktrees** (`.worktrees/<ticket>` on branch `feat/<ticket>-<slug>`) for feature work so parallel sub-agents never collide.
 * **Small, Functional Commits (Mandatory):** Do NOT squash an entire multi-part feature into one giant commit. Inside a worktree, make **small, logical, self-contained commits**—one commit per coherent sub-feature, module, or mechanic—with clear conventional commit messages (`feat(tXXX): ...`, `fix(tXXX): ...`, `docs: ...`).
 * **Merge Strategy:** Merge completed feature branches back into `main` using `git merge --no-ff` to preserve clean branch history, then remove the temporary worktree and delete the merged local branch.
+* **Deploy / Push Only On Request:** Do NOT run `git push` or `wrangler deploy` after every change. Keep commits and merges local until the user explicitly asks to push or deploy.
 * **Never leave uncommitted work** when pausing or handing off between waves.
 
 ---
