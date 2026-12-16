@@ -1,0 +1,794 @@
+import {
+  AXIAL_DIRS,
+  getDirectionIndex,
+  getNeighborIds,
+  hexDistance,
+  oppositeDirection,
+} from './hex.js';
+import { canAfford, deductCost, hasSkill } from './skillTree.js';
+import {
+  addLog,
+  BUILD_COSTS,
+  claimRelicIfPresent,
+  createIntelSnapshot,
+  getPlayerById,
+  getTotalUnits,
+  refundCost,
+  roll2d6,
+} from './state.js';
+import { refreshPassiveVisionIntel } from './vision.js';
+import { startYearRollAndHarvest } from './economy.js';
+import {
+  applyUnitLosses,
+  computeUnitPower,
+  eliminatePlayer,
+  getValidMarchTargets,
+  isEdgeBlockedByEnemyWall,
+  isMarchBlockedByWall,
+  marchArmy,
+  splitMarchStack,
+} from './combat.js';
+
+let nextOrderId = 1;
+
+/**
+ * End current player's turn; advances to next surviving player, or rolls a new Year!
+ */
+export function endPlayerTurn(state) {
+  if (state.phase !== 'playing') return { ok: false, error: 'Cannot end turn now.' };
+
+  const total = state.players.length;
+  let nextIdx = state.activePlayerIndex;
+  let wrappedYear = false;
+
+  for (let step = 1; step <= total; step++) {
+    const candidate = (state.activePlayerIndex + step) % total;
+    if (candidate <= state.activePlayerIndex) {
+      wrappedYear = true;
+    }
+    if (!state.players[candidate].eliminated) {
+      nextIdx = candidate;
+      break;
+    }
+  }
+
+  state.activePlayerIndex = nextIdx;
+  if (wrappedYear) {
+    state.year += 1;
+    startYearRollAndHarvest(state);
+  }
+
+  if (state.privacyCurtainEnabled) {
+    state.awaitingHandoff = true;
+  }
+  return { ok: true, wrappedYear };
+}
+
+// ---------------------------------------------------------------------------
+// Simultaneous WEGO Order Queueing & Lock-In Helpers (T-026A)
+// ---------------------------------------------------------------------------
+
+/**
+ * Queue a directional Stone Wall segment for Phase A resolution.
+ * Immediately reserves 1 Stone from player.resources (refunded on cancel).
+ */
+export function queueBuildEdgeWall(state, playerId, hexId, edgeIndex) {
+  if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
+  const player = getPlayerById(state, playerId);
+  const tile = state.tiles?.[hexId];
+  if (!player || player.eliminated || !tile) {
+    return { ok: false, error: 'Invalid player or hex.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Orders are already locked in for this year.' };
+  }
+  if (tile.ownerId !== playerId) {
+    return { ok: false, error: 'Must own this hex.' };
+  }
+  if (!hasSkill(player, 'construction', 1)) {
+    return { ok: false, error: 'Unlock Stone Walls (Construction Tier 1) first.' };
+  }
+  if (!Number.isInteger(edgeIndex) || edgeIndex < 0 || edgeIndex >= 6) {
+    return { ok: false, error: 'Invalid wall edge index (must be 0..5).' };
+  }
+  if (tile.walls[edgeIndex]) {
+    return { ok: false, error: `A wall already guards the ${AXIAL_DIRS[edgeIndex].name} edge here.` };
+  }
+  const alreadyQueued = player.queuedOrders.some(
+    (o) => o.type === 'wall' && o.hexId === hexId && o.edgeIndex === edgeIndex
+  );
+  if (alreadyQueued) {
+    return { ok: false, error: 'A Stone Wall order is already queued on this edge.' };
+  }
+  if (!canAfford(player.resources, BUILD_COSTS.wallEdge)) {
+    return { ok: false, error: 'Need 1 Stone to queue a directional Wall segment.' };
+  }
+
+  deductCost(player.resources, BUILD_COSTS.wallEdge);
+  const order = {
+    id: `order_${nextOrderId++}`,
+    type: 'wall',
+    hexId,
+    edgeIndex,
+    cost: { ...BUILD_COSTS.wallEdge },
+  };
+  player.queuedOrders.push(order);
+  return { ok: true, order };
+}
+
+/**
+ * Queue an Outpost build on an adjacent neutral hex for Phase A resolution.
+ * Immediately reserves 1 Food + 1 Wood from player.resources (refunded on cancel or bounce).
+ */
+export function queueBuildOutpost(state, playerId, hexId) {
+  if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
+  const player = getPlayerById(state, playerId);
+  const tile = state.tiles?.[hexId];
+  if (!player || player.eliminated || !tile) {
+    return { ok: false, error: 'Invalid player or hex.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Orders are already locked in for this year.' };
+  }
+  if (tile.ownerId) {
+    return { ok: false, error: 'Outposts can only be built on neutral hexes.' };
+  }
+  if (tile.unitOwnerId && tile.unitOwnerId !== playerId) {
+    return { ok: false, error: 'Cannot build an Outpost on a hex occupied by enemy troops.' };
+  }
+  if (!player.intelCards[hexId]) {
+    return { ok: false, error: 'You must hold an Intel Card for this hex before settling it.' };
+  }
+  const neighbors = getNeighborIds(tile.q, tile.r, state.tiles);
+  const adjacentOwned = neighbors.some((nid) => state.tiles[nid].ownerId === playerId);
+  if (!adjacentOwned) {
+    return { ok: false, error: 'Outposts must be adjacent to your existing settlements.' };
+  }
+  const alreadyQueued = player.queuedOrders.some(
+    (o) => o.type === 'outpost' && o.hexId === hexId
+  );
+  if (alreadyQueued) {
+    return { ok: false, error: 'An Outpost order is already queued on this hex.' };
+  }
+  if (!canAfford(player.resources, BUILD_COSTS.outpost)) {
+    return { ok: false, error: 'Need 1 Food and 1 Wood to queue an Outpost.' };
+  }
+
+  deductCost(player.resources, BUILD_COSTS.outpost);
+  const order = {
+    id: `order_${nextOrderId++}`,
+    type: 'outpost',
+    hexId,
+    cost: { ...BUILD_COSTS.outpost },
+  };
+  player.queuedOrders.push(order);
+  return { ok: true, order };
+}
+
+/**
+ * Queue an Archer bombardment for Phase B resolution.
+ * Replaces any existing queued bombard order from fromHexId for this player.
+ */
+export function queueBombard(state, playerId, fromHexId, toHexId) {
+  if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
+  const player = getPlayerById(state, playerId);
+  const from = state.tiles?.[fromHexId];
+  const to = state.tiles?.[toHexId];
+  if (!player || player.eliminated || !from || !to) {
+    return { ok: false, error: 'Invalid player or hexes.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Orders are already locked in for this year.' };
+  }
+  if (from.unitOwnerId !== playerId || (from.units.archers || 0) <= 0) {
+    return { ok: false, error: 'No Archers available on source hex.' };
+  }
+  const { bombardTargets } = getValidMarchTargets(state, playerId, fromHexId);
+  if (!bombardTargets.includes(toHexId)) {
+    return { ok: false, error: 'Target must be an adjacent enemy hex.' };
+  }
+
+  player.queuedOrders = player.queuedOrders.filter(
+    (o) => !(o.type === 'bombard' && o.fromHexId === fromHexId)
+  );
+  const order = {
+    id: `order_${nextOrderId++}`,
+    type: 'bombard',
+    fromHexId,
+    toHexId,
+  };
+  player.queuedOrders.push(order);
+  return { ok: true, order };
+}
+
+/**
+ * Queue a March order for Phase C resolution.
+ * Replaces any existing queued march order from fromHexId for this player.
+ */
+export function queueMarch(state, playerId, fromHexId, toHexId) {
+  if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
+  const player = getPlayerById(state, playerId);
+  const from = state.tiles?.[fromHexId];
+  const to = state.tiles?.[toHexId];
+  if (!player || player.eliminated || !from || !to) {
+    return { ok: false, error: 'Invalid player or hexes.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Orders are already locked in for this year.' };
+  }
+  if (from.unitOwnerId !== playerId || getTotalUnits(from.units) <= 0) {
+    return { ok: false, error: 'No units available on source hex.' };
+  }
+  const { moveTargets } = getValidMarchTargets(state, playerId, fromHexId);
+  if (!moveTargets.includes(toHexId)) {
+    return { ok: false, error: 'Invalid march target from this hex.' };
+  }
+
+  player.queuedOrders = player.queuedOrders.filter(
+    (o) => !(o.type === 'march' && o.fromHexId === fromHexId)
+  );
+  const order = {
+    id: `order_${nextOrderId++}`,
+    type: 'march',
+    fromHexId,
+    toHexId,
+  };
+  player.queuedOrders.push(order);
+  return { ok: true, order };
+}
+
+/**
+ * Cancel a queued order before lock-in and refund any reserved resources.
+ */
+export function cancelQueuedOrder(state, playerId, orderId) {
+  const player = getPlayerById(state, playerId);
+  if (!player || player.eliminated) {
+    return { ok: false, error: 'Invalid player.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Cannot cancel orders after locking in the year.' };
+  }
+  const idx = player.queuedOrders.findIndex((o) => o.id === orderId);
+  if (idx === -1) {
+    return { ok: false, error: 'Queued order not found.' };
+  }
+  const [removed] = player.queuedOrders.splice(idx, 1);
+  if (removed.cost) {
+    refundCost(player.resources, removed.cost);
+  }
+  return { ok: true, order: removed };
+}
+
+/**
+ * Returns { lockedCount, totalSurvivors } for the current WEGO planning year.
+ */
+export function getLockedInProgress(state) {
+  const survivors = state.players.filter((p) => !p.eliminated);
+  const lockedCount = survivors.filter((p) => p.lockedInYear).length;
+  return { lockedCount, totalSurvivors: survivors.length };
+}
+
+/**
+ * Deterministically resolves all queued WEGO orders for the current Year in strict Phase A → B → C order:
+ *   Phase A: Construction (Stone Walls first, then Outposts with contested-neutral bounce & refund)
+ *   Phase B: Simultaneous Archer Bombardments (all rolls computed before applying losses)
+ *   Phase C: Simultaneous Marches & Combat (Wall check → Head-on crossings → Shared destinations → Standard marches)
+ * Then resets queues/locks, increments state.year, and triggers startYearRollAndHarvest (unless gameover).
+ */
+export function resolveSimultaneousYear(state) {
+  if (state.phase !== 'playing') {
+    return { ok: false, error: 'Game is not in active play.' };
+  }
+
+  // -------------------------------------------------------------------------
+  // Phase A — Construction (Walls & Outposts)
+  // -------------------------------------------------------------------------
+  // A1: Stone Walls resolve first so they can block Phase C marches!
+  for (const p of state.players) {
+    if (p.eliminated) continue;
+    for (const order of p.queuedOrders) {
+      if (order.type !== 'wall') continue;
+      const tile = state.tiles[order.hexId];
+      if (tile && tile.ownerId === p.id && !tile.walls[order.edgeIndex]) {
+        tile.walls[order.edgeIndex] = true;
+        p.intelCards[order.hexId] = createIntelSnapshot(tile, state.year);
+        addLog(
+          state,
+          `${p.name} fortified the ${AXIAL_DIRS[order.edgeIndex].name} edge of ${tile.label} with a Stone Wall.`
+        );
+      } else {
+        refundCost(p.resources, order.cost);
+      }
+    }
+  }
+
+  // A2: Outposts grouped by target hexId (2+ players on same neutral hex bounce & refund)
+  const outpostGroups = new Map();
+  for (const p of state.players) {
+    if (p.eliminated) continue;
+    for (const order of p.queuedOrders) {
+      if (order.type !== 'outpost') continue;
+      if (!outpostGroups.has(order.hexId)) {
+        outpostGroups.set(order.hexId, []);
+      }
+      outpostGroups.get(order.hexId).push({ player: p, order });
+    }
+  }
+
+  for (const [hexId, entries] of outpostGroups.entries()) {
+    const tile = state.tiles[hexId];
+    if (!tile) {
+      for (const e of entries) refundCost(e.player.resources, e.order.cost);
+      continue;
+    }
+
+    if (entries.length >= 2) {
+      for (const e of entries) {
+        refundCost(e.player.resources, e.order.cost);
+      }
+      const names = entries.map((e) => e.player.name).join(' & ');
+      addLog(
+        state,
+        `⚔ Contested Outpost at ${tile.label}: ${names} bounced and must secure it with troops or negotiate!`
+      );
+    } else {
+      const { player, order } = entries[0];
+      if (!tile.ownerId && (!tile.unitOwnerId || tile.unitOwnerId === player.id)) {
+        tile.ownerId = player.id;
+        tile.building = 'outpost';
+        claimRelicIfPresent(state, player, tile, refreshPassiveVisionIntel);
+        player.intelCards[hexId] = createIntelSnapshot(tile, state.year);
+        if (hasSkill(player, 'construction', 3)) {
+          refreshPassiveVisionIntel(state);
+        }
+        addLog(state, `${player.name} established an Outpost at ${tile.label}.`);
+      } else {
+        refundCost(player.resources, order.cost);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Phase B — Simultaneous Archer Bombardments
+  // -------------------------------------------------------------------------
+  const bombardShots = [];
+  for (const p of state.players) {
+    if (p.eliminated) continue;
+    for (const order of p.queuedOrders) {
+      if (order.type !== 'bombard') continue;
+      const from = state.tiles[order.fromHexId];
+      const to = state.tiles[order.toHexId];
+      if (!from || !to) continue;
+      if (from.unitOwnerId !== p.id || (from.units.archers || 0) <= 0) continue;
+      if (hexDistance(from, to) !== 1) continue;
+
+      const enemyId =
+        to.unitOwnerId && to.unitOwnerId !== p.id
+          ? to.unitOwnerId
+          : to.ownerId && to.ownerId !== p.id
+            ? to.ownerId
+            : null;
+      if (!enemyId) continue;
+
+      const defender = getPlayerById(state, enemyId);
+      const atkRoll = roll2d6();
+      const defRoll = roll2d6();
+      const archerCount = from.units.archers;
+      const defUnits = getTotalUnits(to.units);
+      const atk = atkRoll.sum + archerCount * 2;
+      const def = defRoll.sum + defUnits;
+      const rawLosses = atk > def ? (atk - def >= 4 ? 2 : 1) : 0;
+
+      bombardShots.push({
+        player: p,
+        defender,
+        from,
+        to,
+        fromHexId: order.fromHexId,
+        toHexId: order.toHexId,
+        atkRoll,
+        defRoll,
+        archerCount,
+        defUnits,
+        atk,
+        def,
+        rawLosses,
+      });
+    }
+  }
+
+  for (const shot of bombardShots) {
+    let actualLosses = 0;
+    if (shot.rawLosses > 0) {
+      actualLosses = applyUnitLosses(shot.to.units, shot.rawLosses, [
+        'infantry',
+        'archers',
+        'cavalry',
+        'siege',
+      ]);
+      if (getTotalUnits(shot.to.units) === 0) {
+        shot.to.unitOwnerId = null;
+      }
+    }
+    shot.from.bombardedThisYear = true;
+
+    const summary = `Volley from ${shot.from.label} → ${shot.to.label}: ${shot.player.name} (${shot.atkRoll.sum} + ${shot.archerCount * 2} archers = ${shot.atk}) vs ${shot.defender ? shot.defender.name : 'Enemy'} (${shot.defRoll.sum} + ${shot.defUnits} garrison = ${shot.def}, walls bypassed)`;
+    if (shot.atk > shot.def) {
+      addLog(
+        state,
+        `🏹 ${summary} — ${actualLosses > 0 ? `${actualLosses} enemy unit(s) struck down!` : 'Garrison already empty!'}`
+      );
+    } else {
+      addLog(state, `🏹 ${summary} — Arrows fell short of the garrison.`);
+    }
+  }
+
+  for (const shot of bombardShots) {
+    shot.player.intelCards[shot.toHexId] = createIntelSnapshot(shot.to, state.year);
+    if (shot.defender) {
+      shot.defender.intelCards[shot.toHexId] = createIntelSnapshot(shot.to, state.year);
+      shot.defender.intelCards[shot.fromHexId] = createIntelSnapshot(shot.from, state.year);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Phase C — Simultaneous Marches & Combat
+  // -------------------------------------------------------------------------
+  const marchEntries = [];
+  for (const p of state.players) {
+    if (p.eliminated) continue;
+    for (const order of p.queuedOrders) {
+      if (order.type !== 'march') continue;
+      const from = state.tiles[order.fromHexId];
+      const to = state.tiles[order.toHexId];
+      if (!from || !to) continue;
+      if (from.unitOwnerId !== p.id || getTotalUnits(from.units) <= 0) continue;
+      marchEntries.push({
+        player: p,
+        order,
+        fromHexId: order.fromHexId,
+        toHexId: order.toHexId,
+        from,
+        to,
+        handled: false,
+      });
+    }
+  }
+
+  // C1: Wall Check First (catches walls freshly raised in Phase A!)
+  for (const entry of marchEntries) {
+    if (isMarchBlockedByWall(state, entry.player.id, entry.from, entry.to)) {
+      entry.from.movedThisYear = true;
+      entry.player.intelCards[entry.toHexId] = createIntelSnapshot(entry.to, state.year);
+      addLog(
+        state,
+        `🧱 ${entry.player.name}'s march to ${entry.to.label} was blocked by a newly raised Stone Wall!`
+      );
+      entry.handled = true;
+    }
+  }
+
+  // C2: Head-On Crossing (A → B while B → A between two different players)
+  for (let i = 0; i < marchEntries.length; i++) {
+    const e1 = marchEntries[i];
+    if (e1.handled || e1.player.eliminated || state.phase === 'gameover') continue;
+
+    for (let j = i + 1; j < marchEntries.length; j++) {
+      const e2 = marchEntries[j];
+      if (e2.handled || e2.player.eliminated) continue;
+      if (e1.player.id === e2.player.id) continue;
+      if (e1.fromHexId !== e2.toHexId || e1.toHexId !== e2.fromHexId) continue;
+
+      if (
+        e1.from.unitOwnerId !== e1.player.id ||
+        getTotalUnits(e1.from.units) <= 0 ||
+        e2.from.unitOwnerId !== e2.player.id ||
+        getTotalUnits(e2.from.units) <= 0
+      ) {
+        continue;
+      }
+
+      const dist = hexDistance(e1.from, e1.to);
+      const s1 = splitMarchStack(e1.from, dist);
+      const s2 = splitMarchStack(e2.from, dist);
+
+      const roll1 = roll2d6();
+      const roll2 = roll2d6();
+      const pwr1 = computeUnitPower(s1.moving);
+      const pwr2 = computeUnitPower(s2.moving);
+      const total1 = roll1.sum + pwr1;
+      const total2 = roll2.sum + pwr2;
+
+      const clashSummary = `Head-on border battle (${e1.from.label} ↔ ${e2.from.label}): ${e1.player.name} (${roll1.sum} + ${pwr1} = ${total1}) vs ${e2.player.name} (${roll2.sum} + ${pwr2} = ${total2})`;
+
+      if (total1 === total2) {
+        applyUnitLosses(s1.moving, 1);
+        applyUnitLosses(s2.moving, 1);
+        e1.from.units = {
+          infantry: s1.remaining.infantry + s1.moving.infantry,
+          archers: s1.remaining.archers + s1.moving.archers,
+          cavalry: s1.remaining.cavalry + s1.moving.cavalry,
+          siege: s1.remaining.siege + s1.moving.siege,
+        };
+        e2.from.units = {
+          infantry: s2.remaining.infantry + s2.moving.infantry,
+          archers: s2.remaining.archers + s2.moving.archers,
+          cavalry: s2.remaining.cavalry + s2.moving.cavalry,
+          siege: s2.remaining.siege + s2.moving.siege,
+        };
+        if (getTotalUnits(e1.from.units) === 0) e1.from.unitOwnerId = null;
+        if (getTotalUnits(e2.from.units) === 0) e2.from.unitOwnerId = null;
+        e1.from.movedThisYear = true;
+        e2.from.movedThisYear = true;
+        addLog(state, `⚔ ${clashSummary} — Stalemate! Both armies repulsed with losses.`);
+      } else {
+        const e1Won = total1 > total2;
+        const winner = e1Won ? e1 : e2;
+        const loser = e1Won ? e2 : e1;
+        const wStack = e1Won ? s1 : s2;
+        const lStack = e1Won ? s2 : s1;
+        const margin = Math.abs(total1 - total2);
+
+        const wCount = getTotalUnits(wStack.moving);
+        const wLosses = margin >= 4 ? 0 : Math.min(wCount - 1, 1);
+        applyUnitLosses(wStack.moving, wLosses);
+
+        const lCount = getTotalUnits(lStack.moving);
+        const lLosses = Math.max(1, Math.ceil(lCount / 2));
+        applyUnitLosses(lStack.moving, lLosses);
+
+        // Breach enemy wall if winner brought Siege across a walled edge
+        if (dist === 1 && isEdgeBlockedByEnemyWall(winner.from, loser.from, winner.player.id)) {
+          const dir = getDirectionIndex(winner.from, loser.from);
+          const opp = oppositeDirection(dir);
+          if (opp >= 0) loser.from.walls[opp] = false;
+        }
+
+        const wasCapital = Boolean(loser.from.isCapital);
+
+        // Update winner's origin hex
+        winner.from.units = wStack.remaining;
+        if (getTotalUnits(wStack.remaining) === 0) {
+          winner.from.unitOwnerId = null;
+          winner.from.movedThisYear = true;
+        }
+
+        // Winner advances into loser's hex (capturing settlement/Capital if owned by loser)
+        if (loser.from.ownerId && loser.from.ownerId !== winner.player.id) {
+          loser.from.ownerId = winner.player.id;
+        }
+        loser.from.unitOwnerId = winner.player.id;
+        loser.from.units = { ...wStack.moving };
+        loser.from.movedThisYear = true;
+        loser.from.bombardedThisYear = false;
+        if (wasCapital) {
+          loser.from.isCapital = false;
+        }
+
+        claimRelicIfPresent(state, winner.player, loser.from, refreshPassiveVisionIntel);
+        if (hasSkill(winner.player, 'construction', 3)) {
+          refreshPassiveVisionIntel(state);
+        }
+
+        addLog(
+          state,
+          `⚔ ${clashSummary} — ${winner.player.name} VICTORY and advanced into ${loser.from.label}!`
+        );
+
+        if (wasCapital) {
+          eliminatePlayer(state, loser.player, winner.player);
+        }
+      }
+
+      e1.player.intelCards[e1.fromHexId] = createIntelSnapshot(e1.from, state.year);
+      e1.player.intelCards[e2.fromHexId] = createIntelSnapshot(e2.from, state.year);
+      e2.player.intelCards[e1.fromHexId] = createIntelSnapshot(e1.from, state.year);
+      e2.player.intelCards[e2.fromHexId] = createIntelSnapshot(e2.from, state.year);
+
+      e1.handled = true;
+      e2.handled = true;
+      break;
+    }
+  }
+
+  // C3: Shared Destination (A → C and B → C by 2+ different players)
+  const destGroups = new Map();
+  for (const entry of marchEntries) {
+    if (entry.handled || entry.player.eliminated) continue;
+    if (!destGroups.has(entry.toHexId)) {
+      destGroups.set(entry.toHexId, []);
+    }
+    destGroups.get(entry.toHexId).push(entry);
+  }
+
+  for (const [toHexId, group] of destGroups.entries()) {
+    if (state.phase === 'gameover') break;
+    const activeEntries = group.filter(
+      (e) =>
+        !e.handled &&
+        !e.player.eliminated &&
+        e.from.unitOwnerId === e.player.id &&
+        getTotalUnits(e.from.units) > 0 &&
+        !e.from.movedThisYear
+    );
+    const distinctPlayers = new Set(activeEntries.map((e) => e.player.id));
+    if (distinctPlayers.size < 2) continue;
+
+    const toTile = state.tiles[toHexId];
+    const contenders = activeEntries.map((entry) => {
+      const dist = hexDistance(entry.from, toTile);
+      const stack = splitMarchStack(entry.from, dist);
+      const roll = roll2d6();
+      const power = computeUnitPower(stack.moving);
+      return {
+        entry,
+        stack,
+        roll,
+        power,
+        total: roll.sum + power,
+      };
+    });
+
+    contenders.sort((a, b) => b.total - a.total);
+    const topScore = contenders[0].total;
+    const secondScore = contenders[1].total;
+    const scoreText = contenders
+      .map((c) => `${c.entry.player.name} (${c.roll.sum} + ${c.power} = ${c.total})`)
+      .join(' vs ');
+
+    if (topScore === secondScore) {
+      // Exact tie at the top: all converging armies take losses and bounce back
+      for (const c of contenders) {
+        const count = getTotalUnits(c.stack.moving);
+        const loss = c.total === topScore ? 1 : Math.max(1, Math.ceil(count / 2));
+        applyUnitLosses(c.stack.moving, loss);
+        c.entry.from.units = {
+          infantry: c.stack.remaining.infantry + c.stack.moving.infantry,
+          archers: c.stack.remaining.archers + c.stack.moving.archers,
+          cavalry: c.stack.remaining.cavalry + c.stack.moving.cavalry,
+          siege: c.stack.remaining.siege + c.stack.moving.siege,
+        };
+        if (getTotalUnits(c.entry.from.units) === 0) c.entry.from.unitOwnerId = null;
+        c.entry.from.movedThisYear = true;
+        c.entry.player.intelCards[toHexId] = createIntelSnapshot(toTile, state.year);
+        c.entry.handled = true;
+      }
+      addLog(
+        state,
+        `⚔ Converging clash at ${toTile.label}: ${scoreText} — Stalemate! All armies repulsed.`
+      );
+    } else {
+      const winner = contenders[0];
+      const losers = contenders.slice(1);
+      const margin = topScore - secondScore;
+
+      // Apply clash losses to winner's moving stack (leaves >= 1 survivor)
+      const wCount = getTotalUnits(winner.stack.moving);
+      const wLosses = margin >= 4 ? 0 : Math.min(wCount - 1, 1);
+      applyUnitLosses(winner.stack.moving, wLosses);
+      winner.entry.from.units = {
+        infantry: winner.stack.remaining.infantry + winner.stack.moving.infantry,
+        archers: winner.stack.remaining.archers + winner.stack.moving.archers,
+        cavalry: winner.stack.remaining.cavalry + winner.stack.moving.cavalry,
+        siege: winner.stack.remaining.siege + winner.stack.moving.siege,
+      };
+
+      // Bounce all losing contenders back to their origins with losses
+      for (const l of losers) {
+        const lCount = getTotalUnits(l.stack.moving);
+        const lLosses = Math.max(1, Math.ceil(lCount / 2));
+        applyUnitLosses(l.stack.moving, lLosses);
+        l.entry.from.units = {
+          infantry: l.stack.remaining.infantry + l.stack.moving.infantry,
+          archers: l.stack.remaining.archers + l.stack.moving.archers,
+          cavalry: l.stack.remaining.cavalry + l.stack.moving.cavalry,
+          siege: l.stack.remaining.siege + l.stack.moving.siege,
+        };
+        if (getTotalUnits(l.entry.from.units) === 0) l.entry.from.unitOwnerId = null;
+        l.entry.from.movedThisYear = true;
+        l.entry.handled = true;
+      }
+
+      addLog(
+        state,
+        `⚔ Converging clash at ${toTile.label}: ${scoreText} — ${winner.entry.player.name} won the field!`
+      );
+
+      // Winner completes their arrival onto toHexId (handling neutral occupy, defender combat, Capital capture, etc.)
+      marchArmy(state, winner.entry.player.id, winner.entry.fromHexId, toHexId);
+      winner.entry.handled = true;
+
+      for (const l of losers) {
+        l.entry.player.intelCards[toHexId] = createIntelSnapshot(toTile, state.year);
+      }
+    }
+  }
+
+  // C4: Standard Marches (remaining unhandled marches)
+  for (const entry of marchEntries) {
+    if (entry.handled || entry.player.eliminated || state.phase === 'gameover') continue;
+    if (
+      entry.from.unitOwnerId !== entry.player.id ||
+      getTotalUnits(entry.from.units) <= 0 ||
+      entry.from.movedThisYear
+    ) {
+      entry.handled = true;
+      continue;
+    }
+    marchArmy(state, entry.player.id, entry.fromHexId, entry.toHexId);
+    entry.handled = true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Finish Year — Reset queues/locks & advance Year
+  // -------------------------------------------------------------------------
+  for (const p of state.players) {
+    p.queuedOrders = [];
+    p.lockedInYear = false;
+  }
+
+  if (state.phase !== 'gameover') {
+    state.year += 1;
+    const firstSurvivorIdx = state.players.findIndex((p) => !p.eliminated);
+    state.activePlayerIndex = firstSurvivorIdx >= 0 ? firstSurvivorIdx : 0;
+    startYearRollAndHarvest(state);
+  }
+
+  return { ok: true, year: state.year, phase: state.phase };
+}
+
+/**
+ * Lock in playerId's queued orders for the current WEGO planning Year.
+ * When the final surviving House locks in, automatically calls resolveSimultaneousYear(state).
+ */
+export function lockInYearOrders(state, playerId) {
+  if (state.phase !== 'playing') {
+    return { ok: false, error: 'Game is not in active play.' };
+  }
+  const player = getPlayerById(state, playerId);
+  if (!player || player.eliminated) {
+    return { ok: false, error: 'Invalid player.' };
+  }
+
+  player.lockedInYear = true;
+
+  const allLocked = state.players.every((p) => p.eliminated || p.lockedInYear);
+  if (allLocked) {
+    resolveSimultaneousYear(state);
+    if (state.phase !== 'gameover') {
+      state.awaitingHandoff = Boolean(state.privacyCurtainEnabled);
+    }
+    return { ok: true, resolvedYear: true };
+  }
+
+  const total = state.players.length;
+  for (let step = 1; step <= total; step++) {
+    const candidate = (state.activePlayerIndex + step) % total;
+    const p = state.players[candidate];
+    if (!p.eliminated && !p.lockedInYear) {
+      state.activePlayerIndex = candidate;
+      break;
+    }
+  }
+  state.awaitingHandoff = Boolean(state.privacyCurtainEnabled);
+  return { ok: true, resolvedYear: false };
+}
+
+/**
+ * Undo a player's WEGO Year lock-in before the final surviving House locks in.
+ */
+export function unlockYearOrders(state, playerId) {
+  if (state.phase !== 'playing') {
+    return { ok: false, error: 'Game is not in active play.' };
+  }
+  const player = getPlayerById(state, playerId);
+  if (!player || player.eliminated) {
+    return { ok: false, error: 'Invalid player.' };
+  }
+  if (!player.lockedInYear) {
+    return { ok: false, error: 'Orders are not locked in for this year.' };
+  }
+
+  player.lockedInYear = false;
+  return { ok: true };
+}
