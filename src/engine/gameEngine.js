@@ -8,7 +8,7 @@ import {
   deductCost,
 } from './skillTree.js';
 
-export const START_YEAR = 1426;
+export const START_YEAR = 1459;
 
 export const HOUSE_PRESETS = [
   { id: 'p1', name: 'House Crimson', color: '#a82c24' },

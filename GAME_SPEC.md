@@ -1,7 +1,7 @@
-# Game Specification: Cartographer's Fog (v1 Prototype)
+# Game Specification: 1459 (v1 Prototype)
 
-> **Working Title:** *Cartographer's Fog* (placeholder — easily renamed)  
-> **Setting:** Begins in **Year 1426**  
+> **Title:** *1459* (inspired by Fra Mauro's Map — compiled from traded merchant intelligence)  
+> **Setting:** Begins in **Year 1459**  
 > **Players:** 2–4 Human Players (Local Hotseat with Privacy Hand-Off Screen; online multiplayer planned next)  
 > **Victory Condition:** **Last One Standing** (capture/destroy all enemy Capitals)  
 > **Visual Theme:** Medieval Cartographer / Parchment (warm parchment, ink cartography, wax seals, tactile hexagon intel cards)
