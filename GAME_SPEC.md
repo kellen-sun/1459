@@ -28,7 +28,9 @@
 * Each card is a **static, truthful snapshot** stamped with:
   * **Coordinate** (e.g., `D4`)
   * **Year Observed** (e.g., `1459`)
-  * **Observed Contents** (resource + `2d6` roll number or Barren, Ruin presence, settlement tier, units, and **which of the 6 hex edges had Walls built in that year**).
+  * **Observed Contents** (resource + `2d6` roll number or Barren, Ruin presence, **which House owns the settlement or has troops stationed there**, settlement tier, units, and **which of the 6 hex edges had Walls built in that year**).
+* **Live-Vision Intel Auto-Refresh:** Any hex you currently have Live Vision of (your Capital, Outposts, Cities, troop-occupied hexes, Live Spy, or Watchtower border hexes) automatically updates its Intel Card to the **current Year** each round so your own territory's Intel stays current and tradable.
+* **Undo Lock-In:** During the Simultaneous WEGO Planning Phase, any player who has locked in their Year orders can click **Undo Lock-In** to unlock and edit orders/trades at any time *before* the final surviving House locks in.
 * Intel is always **100% truthful** for its stamped year—never forged. Older cards visually age in sepia.
 
 ---
