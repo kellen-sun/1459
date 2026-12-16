@@ -166,7 +166,15 @@
 
 ---
 
-## Wave 6 — Automated Verification & Polish (After Wave 5)
+## Wave 6 — Automated Verification & Visual Polish
+
+### T-024 — Visual Polish: Crisp Vector Isometric 2.5D, Matching Card/Map Colors & Stale-Only Year Stamps
+* **Owner Files:** `src/ui/hexBoard.js`, `src/ui/bottomHand.js`, `src/ui/styles.css`
+* **Scope (from Playtest #2 screenshot review):**
+  1. **Fix Map Blur & Awkward Tilt (True Vector Isometric 2.5D):** Remove CSS `rotateX()` rasterization (which causes SVG blur and awkward shallow tilt) and project the 2.5D tabletop angle directly in **crisp vector SVG math** (steeper, clean tabletop squash + extruded 3D side facets) so every line and icon stays 100% razor-sharp!
+  2. **Match Intel Card Colors to Map Tile Colors:** Tint Hexagon Intel Cards in `bottomHand.js` with the exact same resource palette as the map (Food = sage, Wood = warm tan, Stone = cool slate, Barren = pale parchment). Show Ruins with a crisp emblem/border instead of turning the whole card purple.
+  3. **Year Stamp Only for Past/Non-Live Intel:** Never render a year pill on live/occupied hexes; only show the year stamp as a clear reminder on non-live / past-year static intel (`observedYear < state.year` or dimmed non-live indicator).
+  4. **Fix Icon Overlap & Legend Clipping:** Separate the Ruin emblem cleanly from the `2d6` roll token (e.g., `G6` Mars Ruin overlapping `9`), and add clean layout spacing so `#board-legend` never overlaps bottom-row hexes (`I2`–`I5`).
 
 ### T-006 — Engine Logic & Edge-Case Verification
 * **Owner File:** `tests/verify_engine.html`
