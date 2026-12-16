@@ -248,6 +248,14 @@
 ### T-031 — GitHub Pages (`kellensun.com/1459`) Cross-Origin WebSocket Routing (`DONE` — `ebb7052`, merged into `main`)
 * **Owner File:** `src/net/client.js`
 * **Scope:** Route `kellensun.com` and `*.github.io` WebSocket traffic to `wss://game-1459.game-1459.workers.dev/ws` while keeping same-origin `/ws` for local dev and `workers.dev`.
+
+### T-032 — Lobby Polish (`DONE` — `a7783c4`, merged `abee983`)
+* **Owner File:** `src/main.js`
+* **Scope:** Make Online Multiplayer the first/default tab, start Player Name empty with validation, simplify Lobby header to `1459`.
+
+### T-033 — Player-Friendly How to Play / Game Rules Modal
+* **Owner Files:** `src/ui/rulesModal.js`, `src/ui/styles.css`, `src/main.js`
+* **Scope:** Remove the `.lobby-summary` text blurbs from the Start Menu and replace them with a clean, tabbed video-game **How to Play** modal accessible from both the Start Menu (`? How to Play`) and the in-game top bar (`? Rules`), covering Basics & WEGO, Intel & Trading, Units & Hard-Block Walls, and full Costs & `3×3` Skill Tree.
 * **Owner Files:** `src/net/client.js`, `cloudflare/worker.js`, `cloudflare/gameRoom.js`, `wrangler.jsonc`, `scripts/prepare-assets.mjs`, `package.json`
 * **Scope (small functional commits on `feat/t030-cloudflare-deploy`):**
   1. Update `src/net/client.js` to append `?room=<CODE>` on `/ws` URLs (generating a 4-letter code on `createRoom` if not provided) while remaining 100% compatible with local Node `server/server.js`.
