@@ -8,6 +8,8 @@ import {
   getOwnedTiles,
   getTotalUnits,
   getWallCount,
+  hasLiveVision,
+  setLiveSpy,
   canScoutHex,
   draftScoutHex,
   toggleCapitalRank,
@@ -265,8 +267,15 @@ function renderTopBar() {
       : '';
 
   const hasScoutBird = Boolean(activePlayer && hasSkill(activePlayer, 'scouting', 1));
-  const scoutBtnLabel = hasScoutBird ? 'Scout (Bird)' : 'Scout (On-Foot)';
-  const scoutBtnTitle = hasScoutBird
+  const hasWideSweep = Boolean(activePlayer && hasSkill(activePlayer, 'scouting', 2));
+  const scoutBtnLabel = hasWideSweep
+    ? 'Scout (Wide Sweep)'
+    : hasScoutBird
+    ? 'Scout (Bird)'
+    : 'Scout (On-Foot)';
+  const scoutBtnTitle = hasWideSweep
+    ? 'Wide Sweep (3-hex vertex triangle): Click any distant hex to chart 3 mutually adjacent hexes, or an adjacent hex for On-Foot Scout (1 Food)'
+    : hasScoutBird
     ? 'Click any hex to scout (1 Food adjacent On-Foot, or distance Food via Scout Bird)'
     : 'Click an adjacent hex to On-Foot Scout (1 Food). Unlock Scouting T1 for long-range Scout Birds.';
 
@@ -445,7 +454,10 @@ function renderPhaseBanner() {
   } else if (state.phase === 'playing' && activePlayer) {
     if (ui.scoutMode) {
       const hasBird = hasSkill(activePlayer, 'scouting', 1);
-      text = hasBird
+      const hasWideSweep = hasSkill(activePlayer, 'scouting', 2);
+      text = hasWideSweep
+        ? `Scout Mode (Wide Sweep): Click any distant hex to chart a 3-hex vertex triangle (distance Food), or an adjacent hex (1🌾)`
+        : hasBird
         ? `Scout Mode (Bird): Click any hex to chart fresh ${state.year} Intel (1🌾 adjacent, or distance Food by Bird)`
         : `Scout Mode (On-Foot): Click an adjacent hex to chart fresh ${state.year} Intel (1🌾)`;
     } else if (ui.outpostMode) {
@@ -849,11 +861,20 @@ function renderInspectorPanel() {
 
   const isOwned = tile.ownerId === activePlayer.id;
   const isNeutralOccupied = !tile.ownerId && tile.unitOwnerId === activePlayer.id;
-  const hasLiveVision = isOwned || isNeutralOccupied;
+  const isLiveSpy =
+    hasSkill(activePlayer, 'scouting', 3) && activePlayer.liveSpyHexId === tile.id;
+  const liveVision = hasLiveVision(state, activePlayer.id, tile.id);
+  const isPassiveLiveVision = liveVision && !isOwned && !isNeutralOccupied;
   const isPlaying = state.phase === 'playing';
+  const hasLiveSpySkill = hasSkill(activePlayer, 'scouting', 3);
 
-  if (hasLiveVision) {
-    // Live vision for owned tile OR neutral hex occupied by activePlayer's troops
+  const liveSpyBtnHtml =
+    isPlaying && hasLiveSpySkill && !isOwned
+      ? `<button type="button" class="btn btn-sm${isLiveSpy ? '' : ' btn-gold'}" id="act-set-live-spy" ${isLiveSpy ? 'disabled' : ''} title="${isLiveSpy ? 'Your Live Spy is actively watching this hex' : 'Designate this hex as your Live Spy (Live Vision & auto-refreshes each Year)'}">${isLiveSpy ? '👁 Live Spy Active' : '👁 Set Live Spy Here'}</button>`
+      : '';
+
+  if (liveVision) {
+    // Live vision: owned tile, troop-occupied neutral hex, Live Spy, or Watchtower-adjacent hex
     const rollText =
       tile.diceNumber != null
         ? `${tile.diceNumber}${tile.diceNumber === 7 ? ' ★ Prime' : ''}`
@@ -862,6 +883,7 @@ function renderInspectorPanel() {
     const wallText = formatWallSummary(tile.walls);
     const totalUnits = getTotalUnits(tile.units);
     const units = tile.units || { infantry: 0, archers: 0, cavalry: 0, siege: 0 };
+    const liveOwner = tile.ownerId ? getPlayerById(state, tile.ownerId) : null;
     const relicRow = tile.relic
       ? `<div style="grid-column:1 / -1;"><strong>Ruin:</strong> ${escapeHtml(tile.relic.name)} (${tile.relic.claimed ? 'Claimed' : 'Unclaimed'})</div>`
       : '';
@@ -871,6 +893,8 @@ function renderInspectorPanel() {
     const hasWar1 = hasSkill(activePlayer, 'warfare', 1);
     const hasWar2 = hasSkill(activePlayer, 'warfare', 2);
     const hasWar3 = hasSkill(activePlayer, 'warfare', 3);
+    const hasScoutBird = hasSkill(activePlayer, 'scouting', 1);
+    const hasWideSweep = hasSkill(activePlayer, 'scouting', 2);
 
     const canRecruitInf = isPlaying && isOwned && canAfford(activePlayer.resources, UNIT_COSTS.infantry);
     const canRecruitArc =
@@ -911,9 +935,13 @@ function renderInspectorPanel() {
       hasConst1 &&
       canAfford(activePlayer.resources, BUILD_COSTS.wallEdge);
 
-    const canBuildOutpostOnOccupied =
-      isPlaying && isNeutralOccupied && isAdjacentToOwned(tile, activePlayer.id);
-    const canAffordOutpostOnOccupied = canAfford(activePlayer.resources, BUILD_COSTS.outpost);
+    const canBuildOutpostOnNeutral =
+      isPlaying &&
+      !tile.ownerId &&
+      (!tile.unitOwnerId || tile.unitOwnerId === activePlayer.id) &&
+      Boolean(activePlayer.intelCards[tile.id]) &&
+      isAdjacentToOwned(tile, activePlayer.id);
+    const canAffordOutpostHere = canAfford(activePlayer.resources, BUILD_COSTS.outpost);
 
     const occupiedNoticeHtml = isNeutralOccupied
       ? `
@@ -921,7 +949,26 @@ function renderInspectorPanel() {
           ⚔ Occupied by your troops (not harvesting — build an Outpost to claim &amp; harvest +1)
         </div>
       `
+      : isLiveSpy
+      ? `
+        <div style="background:#e6fffa;border:1px solid #2c7a7b;border-radius:5px;padding:6px 8px;margin-bottom:8px;font-size:0.82rem;line-height:1.35;color:#1d4e4f;">
+          👁 Active Live Spy — real-time vision &amp; auto-refreshes its Intel Card every Year.
+        </div>
+      `
+      : isPassiveLiveVision
+      ? `
+        <div style="background:#f5ebd4;border:1px solid var(--parchment-edge);border-radius:5px;padding:6px 8px;margin-bottom:8px;font-size:0.82rem;line-height:1.35;color:var(--ink-dark);">
+          🔭 Watchtower Border Vision — adjacent to your realm; stays live automatically.
+        </div>
+      `
       : '';
+
+    const passiveScoutCheck =
+      isPlaying && isPassiveLiveVision ? canScoutHex(state, activePlayer.id, tile.id) : null;
+    let passiveScoutBtnHtml = '';
+    if (passiveScoutCheck && passiveScoutCheck.mode === 'bird' && hasScoutBird && hasWideSweep) {
+      passiveScoutBtnHtml = `<button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" ${passiveScoutCheck.ok ? '' : 'disabled'} title="${escapeHtml(passiveScoutCheck.error || 'Wide Sweep (3-hex vertex triangle): reveal this hex + 2 mutually adjacent hexes')}">🦅 Wide Sweep (${passiveScoutCheck.cost}🌾)</button>`;
+    }
 
     const compassHtml =
       isPlaying && isWallEditingHere
@@ -956,7 +1003,7 @@ function renderInspectorPanel() {
       } else if (!hasWar3) {
         hints.push('Warfare T3 unlocks Siege Machines.');
       }
-    } else if (isPlaying && isNeutralOccupied && !canBuildOutpostOnOccupied) {
+    } else if (isPlaying && isNeutralOccupied && !canBuildOutpostOnNeutral) {
       hints.push('Build an Outpost adjacent to this hex to claim & harvest it.');
     }
 
@@ -999,7 +1046,8 @@ function renderInspectorPanel() {
           ${compassHtml}
           ${hints.length > 0 ? `<div class="inspector-hint">${escapeHtml(hints.join(' '))}</div>` : ''}
         `
-        : `
+        : isNeutralOccupied
+        ? `
           <div class="inspector-actions">
             <button type="button" class="btn btn-sm btn-wax${isMarchingFromHere ? ' btn-active' : ''}" id="act-march" ${canMarch || isMarchingFromHere ? '' : 'disabled'}>
               ${isMarchingFromHere ? 'Cancel March' : 'March Units'}
@@ -1008,30 +1056,60 @@ function renderInspectorPanel() {
               ${isBombardingFromHere ? 'Cancel Volley' : '🏹 Bombard Over Walls'}
             </button>
             ${
-              canBuildOutpostOnOccupied
-                ? `<button type="button" class="btn btn-sm btn-gold" id="act-build-outpost" ${canAffordOutpostOnOccupied ? '' : 'disabled'}>🏠 Build Outpost (1🌾 1🪵)</button>`
+              canBuildOutpostOnNeutral
+                ? `<button type="button" class="btn btn-sm btn-gold" id="act-build-outpost" ${canAffordOutpostHere ? '' : 'disabled'}>🏠 Build Outpost (1🌾 1🪵)</button>`
                 : ''
             }
+            ${liveSpyBtnHtml}
           </div>
           ${hints.length > 0 ? `<div class="inspector-hint">${escapeHtml(hints.join(' '))}</div>` : ''}
+        `
+        : `
+          <div class="inspector-actions">
+            ${
+              canBuildOutpostOnNeutral
+                ? `<button type="button" class="btn btn-sm btn-wax" id="act-build-outpost" ${canAffordOutpostHere ? '' : 'disabled'}>🏠 Build Outpost (1🌾 1🪵)</button>`
+                : ''
+            }
+            ${passiveScoutBtnHtml}
+            ${liveSpyBtnHtml}
+          </div>
         `
       : '';
 
     const statusTags = [];
-    if (tile.movedThisYear) statusTags.push('Marched');
-    if (tile.bombardedThisYear) statusTags.push('Fired');
+    if (tile.movedThisYear && tile.unitOwnerId === activePlayer.id) statusTags.push('Marched');
+    if (tile.bombardedThisYear && tile.unitOwnerId === activePlayer.id) statusTags.push('Fired');
     const unitStatusSuffix = statusTags.length > 0 ? ` (${statusTags.join(', ')})` : '';
+
+    const visionBadgeText = isOwned
+      ? 'Owned · Live'
+      : isNeutralOccupied
+      ? 'Occupied · Live'
+      : isLiveSpy
+      ? '👁 Live Spy · Live'
+      : '🔭 Watchtower · Live';
+    const visionBadgeColor = isOwned || isNeutralOccupied
+      ? activePlayer.color
+      : isLiveSpy
+      ? '#2c7a7b'
+      : 'var(--ink-mid)';
+
+    const houseRowHtml = isPassiveLiveVision
+      ? `<div><strong>House:</strong> ${escapeHtml(liveOwner ? liveOwner.name : 'Unclaimed')}</div>`
+      : '';
 
     dom.inspectorPanel.innerHTML = `
       ${topWidgetsHtml}
       <div class="panel-title">
         <span>Hex ${escapeHtml(tile.label)}</span>
-        <span style="color:${escapeHtml(activePlayer.color)};">${isOwned ? 'Owned · Live' : 'Occupied · Live'}</span>
+        <span style="color:${escapeHtml(visionBadgeColor)};">${visionBadgeText}</span>
       </div>
       ${occupiedNoticeHtml}
       <div class="inspector-meta">
         <div><strong>Terrain:</strong> ${escapeHtml(formatResourceSummary(tile.resource))}</div>
         <div><strong>Roll:</strong> ${escapeHtml(rollText)}</div>
+        ${houseRowHtml}
         <div><strong>Settlement:</strong> ${escapeHtml(formatBuildingLabel(tile.building, tile.isCapital))}</div>
         <div><strong>Walls:</strong> 🧱 ${escapeHtml(wallText)}</div>
         <div style="grid-column:1 / -1;">
@@ -1042,6 +1120,24 @@ function renderInspectorPanel() {
       ${actionsHtml}
     `;
     bindInspectorWidgets(activePlayer);
+
+    dom.inspectorPanel.querySelector('#act-set-live-spy')?.addEventListener('click', () => {
+      const res = setLiveSpy(state, activePlayer.id, tile.id);
+      if (!res.ok) setStatus(res.error, true);
+      else setStatus(`👁 Live Spy positioned on ${res.label}!`);
+      renderAll();
+    });
+
+    dom.inspectorPanel.querySelector('#act-scout-hex')?.addEventListener('click', () => {
+      const res = scoutHex(state, activePlayer.id, tile.id);
+      if (!res.ok) {
+        setStatus(res.error, true);
+      } else {
+        ui.scoutMode = false;
+        setStatus(`Charted ${res.revealedLabels.join(', ')}`);
+      }
+      renderAll();
+    });
 
     dom.inspectorPanel.querySelectorAll('[data-recruit]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1125,6 +1221,7 @@ function renderInspectorPanel() {
   const card = activePlayer.intelCards[tile.id] || null;
   const scoutCheck = isPlaying ? canScoutHex(state, activePlayer.id, tile.id) : null;
   const hasScoutBird = hasSkill(activePlayer, 'scouting', 1);
+  const hasWideSweep = hasSkill(activePlayer, 'scouting', 2);
 
   let scoutBtnHtml = '';
   let scoutLockHintHtml = '';
@@ -1132,7 +1229,13 @@ function renderInspectorPanel() {
     if (scoutCheck.mode === 'foot') {
       scoutBtnHtml = `<button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" ${scoutCheck.ok ? '' : 'disabled'} title="${escapeHtml(scoutCheck.error || 'Send an On-Foot Scout to this adjacent hex')}">🥾 On-Foot Scout (${scoutCheck.cost}🌾)</button>`;
     } else if (scoutCheck.mode === 'bird' && hasScoutBird) {
-      scoutBtnHtml = `<button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" ${scoutCheck.ok ? '' : 'disabled'} title="${escapeHtml(scoutCheck.error || 'Dispatch a Scout Bird to this distant hex')}">🦅 Send Scout Bird (${scoutCheck.cost}🌾)</button>`;
+      const birdLabel = hasWideSweep
+        ? `🦅 Wide Sweep (${scoutCheck.cost}🌾)`
+        : `🦅 Send Scout Bird (${scoutCheck.cost}🌾)`;
+      const birdTitle = hasWideSweep
+        ? 'Wide Sweep (3-hex vertex triangle): reveal this hex + 2 mutually adjacent hexes'
+        : 'Dispatch a Scout Bird to this distant hex';
+      scoutBtnHtml = `<button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" ${scoutCheck.ok ? '' : 'disabled'} title="${escapeHtml(scoutCheck.error || birdTitle)}">${birdLabel}</button>`;
     } else {
       scoutBtnHtml = `<button type="button" class="btn btn-sm btn-gold" id="act-scout-hex" disabled title="Unlock Scout Bird (Scouting T1) to scout distant hexes">🦅 Scout Bird (${scoutCheck.cost}🌾) 🔒</button>`;
       scoutLockHintHtml = `<div class="inspector-hint">Unlock Scout Bird (Scouting T1) to scout distant hexes</div>`;
@@ -1157,6 +1260,7 @@ function renderInspectorPanel() {
             : ''
         }
         ${scoutBtnHtml}
+        ${liveSpyBtnHtml}
       </div>
       ${scoutLockHintHtml}
     `
@@ -1226,7 +1330,17 @@ function renderInspectorPanel() {
       setStatus(res.error, true);
     } else {
       ui.scoutMode = false;
-      setStatus(`Charted ${res.revealedLabels.join(' & ')}`);
+      setStatus(`Charted ${res.revealedLabels.join(', ')}`);
+    }
+    renderAll();
+  });
+
+  dom.inspectorPanel.querySelector('#act-set-live-spy')?.addEventListener('click', () => {
+    const res = setLiveSpy(state, activePlayer.id, tile.id);
+    if (!res.ok) {
+      setStatus(res.error, true);
+    } else {
+      setStatus(`👁 Live Spy positioned on ${res.label}!`);
     }
     renderAll();
   });
@@ -1289,7 +1403,7 @@ function handleSelectHex(hexId) {
       } else {
         ui.scoutMode = false;
         ui.selectedHexId = hexId;
-        setStatus(`Charted ${res.revealedLabels.join(' & ')}`);
+        setStatus(`Charted ${res.revealedLabels.join(', ')}`);
       }
       renderAll();
       return;
