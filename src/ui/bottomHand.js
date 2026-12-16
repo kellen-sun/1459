@@ -12,21 +12,20 @@ const RESOURCE_META = {
 };
 
 const BUILDING_LABEL = {
-  capital: 'Capital',
   city: 'City',
   outpost: 'Outpost',
 };
 
-const RICHNESS_RANK = {
-  rich: 3,
-  standard: 2,
-  barren: 1,
+const RUIN_META = {
+  scouting: { emblem: '🦅', label: 'Hawk Ruin', color: '#2c7a7b' },
+  construction: { emblem: '🏗', label: 'Mason Ruin', color: '#9c6615' },
+  warfare: { emblem: '⚔', label: 'Mars Ruin', color: '#9b2226' },
 };
 
 const SORT_OPTIONS = [
   { mode: 'newest', label: 'Newest' },
   { mode: 'coord', label: 'Coord' },
-  { mode: 'value', label: 'Relics/Rich' },
+  { mode: 'value', label: 'Ruins/Odds' },
 ];
 
 function compareCoords(a, b) {
@@ -39,10 +38,10 @@ function compareCoords(a, b) {
 function getCardValueScore(card) {
   let score = 0;
   if (card.relic && !card.relic.claimed) score += 1000;
-  score += (RICHNESS_RANK[card.richness] || 0) * 100;
-  score += (card.baseYield || 0) * 20;
-  if (typeof card.diceNumber === 'number') {
-    score += (7 - Math.abs(7 - card.diceNumber)) * 5;
+  if (card.resource && card.resource !== 'none' && typeof card.diceNumber === 'number') {
+    // 2d6 frequency: 7 > 6/8 > 5/9 > 4/10 > 3/11 > 2/12 > barren
+    const rollFreq = Math.max(1, 6 - Math.abs(7 - card.diceNumber));
+    score += rollFreq * 100;
   }
   return score;
 }
@@ -75,9 +74,7 @@ function formatResourceText(card) {
     return '—';
   }
   const meta = RESOURCE_META[card.resource];
-  const icon = meta ? meta.icon : '';
-  if (!icon) return '—';
-  return card.richness === 'rich' ? `${icon}${icon}` : icon;
+  return meta ? meta.icon : '—';
 }
 
 function formatCompactUnits(units) {
@@ -86,6 +83,7 @@ function formatCompactUnits(units) {
   if (units.infantry > 0) parts.push(`🛡${units.infantry}`);
   if (units.archers > 0) parts.push(`🏹${units.archers}`);
   if (units.cavalry > 0) parts.push(`🐎${units.cavalry}`);
+  if (units.siege > 0) parts.push(`⚙${units.siege}`);
   return parts.join(' ');
 }
 
@@ -94,11 +92,16 @@ function getCardBadge(card) {
   const wallCount = getWallCount(card.walls);
 
   if (card.relic && !card.relic.claimed) {
-    return { text: '✦ Relic', color: 'var(--relic-purple)' };
+    const ruinMeta = RUIN_META[card.relic.branchId];
+    if (ruinMeta) {
+      return { text: `${ruinMeta.emblem} ${ruinMeta.label}`, color: ruinMeta.color };
+    }
+    return { text: '✦ Ruin', color: 'var(--relic-purple)' };
   }
-  if (card.building === 'capital') {
+  if (card.isCapital) {
+    const icon = card.building === 'city' ? '👑🏰' : '👑';
     const suffix = wallCount > 0 ? ` 🧱×${wallCount}` : totalUnits > 0 ? ` ⚔${totalUnits}` : '';
-    return { text: `👑${suffix}`, color: 'var(--wax-red)' };
+    return { text: `${icon}${suffix}`, color: 'var(--wax-red)' };
   }
   if (card.building === 'city') {
     const suffix = wallCount > 0 ? ` 🧱×${wallCount}` : totalUnits > 0 ? ` ⚔${totalUnits}` : '';
@@ -124,20 +127,20 @@ function buildCardTooltip(card, currentYear) {
   }
   if (card.resource && card.resource !== 'none') {
     const resName = RESOURCE_META[card.resource]?.label || card.resource;
-    const richnessText =
-      card.richness === 'rich'
-        ? 'Rich'
-        : card.richness === 'standard'
-          ? 'Standard'
-          : card.richness || '';
-    parts.push(`${richnessText} ${resName} (Roll ${card.diceNumber ?? '—'})`.trim());
+    parts.push(`${resName} (Roll ${card.diceNumber ?? '—'})`);
   } else {
     parts.push('Barren (Roll —)');
   }
   if (card.relic && !card.relic.claimed) {
-    parts.push(`Unclaimed Relic: ${card.relic.name}`);
+    parts.push(`Unclaimed Ruin: ${card.relic.name}`);
   }
-  if (card.building && BUILDING_LABEL[card.building]) {
+  if (card.isCapital) {
+    parts.push(
+      card.building === 'city'
+        ? 'Building: Capital City (+2 yield)'
+        : 'Building: Capital (+1 yield)'
+    );
+  } else if (card.building && BUILDING_LABEL[card.building]) {
     parts.push(`Building: ${BUILDING_LABEL[card.building]}`);
   }
   const totalUnits = getTotalUnits(card.units);
@@ -147,6 +150,7 @@ function buildCardTooltip(card, currentYear) {
     if (u.infantry > 0) unitParts.push(`Infantry ${u.infantry}`);
     if (u.archers > 0) unitParts.push(`Archers ${u.archers}`);
     if (u.cavalry > 0) unitParts.push(`Cavalry ${u.cavalry}`);
+    if (u.siege > 0) unitParts.push(`Siege ${u.siege}`);
     parts.push(`Units: ${unitParts.join(', ')}`);
   }
   const wallCount = getWallCount(card.walls);
