@@ -40,6 +40,14 @@ export const BUILD_COSTS = {
 const VALID_RESOURCES = ['food', 'wood', 'stone'];
 
 let nextTradeId = 1;
+let nextOrderId = 1;
+
+function refundCost(resources, cost) {
+  if (!resources || !cost) return;
+  resources.food += cost.food || 0;
+  resources.wood += cost.wood || 0;
+  resources.stone += cost.stone || 0;
+}
 
 export function getTotalUnits(units) {
   if (!units) return 0;
@@ -134,6 +142,8 @@ export function createInitialState(playerCount = 4) {
     draftScoutedIds: [],
     draftRankedIds: [],
     draftResultNote: null,
+    queuedOrders: [],
+    lockedInYear: false,
     intelCards: {}, // hexId -> IntelCard (static snapshot)
   }));
 
@@ -1229,6 +1239,8 @@ function eliminatePlayer(state, loser, conqueror) {
   loser.eliminated = true;
   loser.capitalHexId = null;
   loser.liveSpyHexId = null;
+  loser.queuedOrders = [];
+  loser.lockedInYear = false;
 
   // Remaining non-captured tiles and units of the eliminated player become neutral
   for (const tile of Object.values(state.tiles)) {
@@ -1410,4 +1422,208 @@ export function endPlayerTurn(state) {
     state.awaitingHandoff = true;
   }
   return { ok: true, wrappedYear };
+}
+
+// ---------------------------------------------------------------------------
+// Simultaneous WEGO Order Queueing & Lock-In Helpers (T-026A)
+// ---------------------------------------------------------------------------
+
+/**
+ * Queue a directional Stone Wall segment for Phase A resolution.
+ * Immediately reserves 1 Stone from player.resources (refunded on cancel).
+ */
+export function queueBuildEdgeWall(state, playerId, hexId, edgeIndex) {
+  if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
+  const player = getPlayerById(state, playerId);
+  const tile = state.tiles?.[hexId];
+  if (!player || player.eliminated || !tile) {
+    return { ok: false, error: 'Invalid player or hex.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Orders are already locked in for this year.' };
+  }
+  if (tile.ownerId !== playerId) {
+    return { ok: false, error: 'Must own this hex.' };
+  }
+  if (!hasSkill(player, 'construction', 1)) {
+    return { ok: false, error: 'Unlock Stone Walls (Construction Tier 1) first.' };
+  }
+  if (!Number.isInteger(edgeIndex) || edgeIndex < 0 || edgeIndex >= 6) {
+    return { ok: false, error: 'Invalid wall edge index (must be 0..5).' };
+  }
+  if (tile.walls[edgeIndex]) {
+    return { ok: false, error: `A wall already guards the ${AXIAL_DIRS[edgeIndex].name} edge here.` };
+  }
+  const alreadyQueued = player.queuedOrders.some(
+    (o) => o.type === 'wall' && o.hexId === hexId && o.edgeIndex === edgeIndex
+  );
+  if (alreadyQueued) {
+    return { ok: false, error: 'A Stone Wall order is already queued on this edge.' };
+  }
+  if (!canAfford(player.resources, BUILD_COSTS.wallEdge)) {
+    return { ok: false, error: 'Need 1 Stone to queue a directional Wall segment.' };
+  }
+
+  deductCost(player.resources, BUILD_COSTS.wallEdge);
+  const order = {
+    id: `order_${nextOrderId++}`,
+    type: 'wall',
+    hexId,
+    edgeIndex,
+    cost: { ...BUILD_COSTS.wallEdge },
+  };
+  player.queuedOrders.push(order);
+  return { ok: true, order };
+}
+
+/**
+ * Queue an Outpost build on an adjacent neutral hex for Phase A resolution.
+ * Immediately reserves 1 Food + 1 Wood from player.resources (refunded on cancel or bounce).
+ */
+export function queueBuildOutpost(state, playerId, hexId) {
+  if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
+  const player = getPlayerById(state, playerId);
+  const tile = state.tiles?.[hexId];
+  if (!player || player.eliminated || !tile) {
+    return { ok: false, error: 'Invalid player or hex.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Orders are already locked in for this year.' };
+  }
+  if (tile.ownerId) {
+    return { ok: false, error: 'Outposts can only be built on neutral hexes.' };
+  }
+  if (tile.unitOwnerId && tile.unitOwnerId !== playerId) {
+    return { ok: false, error: 'Cannot build an Outpost on a hex occupied by enemy troops.' };
+  }
+  if (!player.intelCards[hexId]) {
+    return { ok: false, error: 'You must hold an Intel Card for this hex before settling it.' };
+  }
+  const neighbors = getNeighborIds(tile.q, tile.r, state.tiles);
+  const adjacentOwned = neighbors.some((nid) => state.tiles[nid].ownerId === playerId);
+  if (!adjacentOwned) {
+    return { ok: false, error: 'Outposts must be adjacent to your existing settlements.' };
+  }
+  const alreadyQueued = player.queuedOrders.some(
+    (o) => o.type === 'outpost' && o.hexId === hexId
+  );
+  if (alreadyQueued) {
+    return { ok: false, error: 'An Outpost order is already queued on this hex.' };
+  }
+  if (!canAfford(player.resources, BUILD_COSTS.outpost)) {
+    return { ok: false, error: 'Need 1 Food and 1 Wood to queue an Outpost.' };
+  }
+
+  deductCost(player.resources, BUILD_COSTS.outpost);
+  const order = {
+    id: `order_${nextOrderId++}`,
+    type: 'outpost',
+    hexId,
+    cost: { ...BUILD_COSTS.outpost },
+  };
+  player.queuedOrders.push(order);
+  return { ok: true, order };
+}
+
+/**
+ * Queue an Archer bombardment for Phase B resolution.
+ * Replaces any existing queued bombard order from fromHexId for this player.
+ */
+export function queueBombard(state, playerId, fromHexId, toHexId) {
+  if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
+  const player = getPlayerById(state, playerId);
+  const from = state.tiles?.[fromHexId];
+  const to = state.tiles?.[toHexId];
+  if (!player || player.eliminated || !from || !to) {
+    return { ok: false, error: 'Invalid player or hexes.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Orders are already locked in for this year.' };
+  }
+  if (from.unitOwnerId !== playerId || (from.units.archers || 0) <= 0) {
+    return { ok: false, error: 'No Archers available on source hex.' };
+  }
+  const { bombardTargets } = getValidMarchTargets(state, playerId, fromHexId);
+  if (!bombardTargets.includes(toHexId)) {
+    return { ok: false, error: 'Target must be an adjacent enemy hex.' };
+  }
+
+  player.queuedOrders = player.queuedOrders.filter(
+    (o) => !(o.type === 'bombard' && o.fromHexId === fromHexId)
+  );
+  const order = {
+    id: `order_${nextOrderId++}`,
+    type: 'bombard',
+    fromHexId,
+    toHexId,
+  };
+  player.queuedOrders.push(order);
+  return { ok: true, order };
+}
+
+/**
+ * Queue a March order for Phase C resolution.
+ * Replaces any existing queued march order from fromHexId for this player.
+ */
+export function queueMarch(state, playerId, fromHexId, toHexId) {
+  if (state.phase !== 'playing') return { ok: false, error: 'Game is not in active play.' };
+  const player = getPlayerById(state, playerId);
+  const from = state.tiles?.[fromHexId];
+  const to = state.tiles?.[toHexId];
+  if (!player || player.eliminated || !from || !to) {
+    return { ok: false, error: 'Invalid player or hexes.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Orders are already locked in for this year.' };
+  }
+  if (from.unitOwnerId !== playerId || getTotalUnits(from.units) <= 0) {
+    return { ok: false, error: 'No units available on source hex.' };
+  }
+  const { moveTargets } = getValidMarchTargets(state, playerId, fromHexId);
+  if (!moveTargets.includes(toHexId)) {
+    return { ok: false, error: 'Invalid march target from this hex.' };
+  }
+
+  player.queuedOrders = player.queuedOrders.filter(
+    (o) => !(o.type === 'march' && o.fromHexId === fromHexId)
+  );
+  const order = {
+    id: `order_${nextOrderId++}`,
+    type: 'march',
+    fromHexId,
+    toHexId,
+  };
+  player.queuedOrders.push(order);
+  return { ok: true, order };
+}
+
+/**
+ * Cancel a queued order before lock-in and refund any reserved resources.
+ */
+export function cancelQueuedOrder(state, playerId, orderId) {
+  const player = getPlayerById(state, playerId);
+  if (!player || player.eliminated) {
+    return { ok: false, error: 'Invalid player.' };
+  }
+  if (player.lockedInYear) {
+    return { ok: false, error: 'Cannot cancel orders after locking in the year.' };
+  }
+  const idx = player.queuedOrders.findIndex((o) => o.id === orderId);
+  if (idx === -1) {
+    return { ok: false, error: 'Queued order not found.' };
+  }
+  const [removed] = player.queuedOrders.splice(idx, 1);
+  if (removed.cost) {
+    refundCost(player.resources, removed.cost);
+  }
+  return { ok: true, order: removed };
+}
+
+/**
+ * Returns { lockedCount, totalSurvivors } for the current WEGO planning year.
+ */
+export function getLockedInProgress(state) {
+  const survivors = state.players.filter((p) => !p.eliminated);
+  const lockedCount = survivors.filter((p) => p.lockedInYear).length;
+  return { lockedCount, totalSurvivors: survivors.length };
 }
