@@ -168,7 +168,7 @@
 
 ## Wave 6 — Automated Verification & Visual Polish
 
-### T-024 — Visual Polish: Crisp Vector Isometric 2.5D, Matching Card/Map Colors & Stale-Only Year Stamps
+### T-024 — Visual Polish: Crisp Vector Isometric 2.5D, Matching Card/Map Colors & Stale-Only Year Stamps (`DONE` — 3 commits, merged into `main`)
 * **Owner Files:** `src/ui/hexBoard.js`, `src/ui/bottomHand.js`, `src/ui/styles.css`
 * **Scope (from Playtest #2 screenshot review):**
   1. **Fix Map Blur & Awkward Tilt (True Vector Isometric 2.5D):** Remove CSS `rotateX()` rasterization (which causes SVG blur and awkward shallow tilt) and project the 2.5D tabletop angle directly in **crisp vector SVG math** (steeper, clean tabletop squash + extruded 3D side facets) so every line and icon stays 100% razor-sharp!
