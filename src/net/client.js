@@ -4,6 +4,37 @@
  */
 
 const SESSION_STORAGE_KEY = '1459_online_session';
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ROOM_CODE_LENGTH = 4;
+
+export function generateLocalRoomCode() {
+  let code = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(ROOM_CODE_LENGTH);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
+      code += ROOM_CODE_ALPHABET[bytes[i] % ROOM_CODE_ALPHABET.length];
+    }
+    return code;
+  }
+  for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
+    code += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function buildWsUrl(baseUrl, roomCode) {
+  const normalized = typeof roomCode === 'string' ? roomCode.trim().toUpperCase() : '';
+  if (!normalized) return baseUrl;
+  try {
+    const parsed = new URL(baseUrl);
+    parsed.searchParams.set('room', normalized);
+    return parsed.toString();
+  } catch {
+    const sep = baseUrl.includes('?') ? '&' : '?';
+    return `${baseUrl}${sep}room=${encodeURIComponent(normalized)}`;
+  }
+}
 
 function getDefaultWsUrl() {
   const loc = typeof window !== 'undefined' ? window.location : globalThis.location;
@@ -73,6 +104,7 @@ export function createOnlineClient(handlers = {}, options = {}) {
   const wsUrl = overrideUrl || getDefaultWsUrl();
 
   let socket = null;
+  let activeUrl = null;
   let status = 'disconnected';
   let connectPromise = null;
   let outboundQueue = [];
@@ -148,12 +180,40 @@ export function createOnlineClient(handlers = {}, options = {}) {
     }
   }
 
-  function connect() {
-    if (isSocketOpen()) {
-      return Promise.resolve();
+  function closeActiveSocket() {
+    outboundQueue = [];
+    connectPromise = null;
+    activeUrl = null;
+
+    if (socket) {
+      const ws = socket;
+      socket = null;
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      try {
+        ws.close();
+      } catch {
+        // Ignore close errors
+      }
     }
-    if (connectPromise) {
-      return connectPromise;
+  }
+
+  function connect(roomCode) {
+    const targetUrl = buildWsUrl(wsUrl, roomCode);
+
+    if (activeUrl === targetUrl) {
+      if (isSocketOpen()) {
+        return Promise.resolve();
+      }
+      if (connectPromise) {
+        return connectPromise;
+      }
+    } else if (socket || connectPromise) {
+      intentionalClose = true;
+      closeActiveSocket();
+      setStatus('disconnected');
     }
 
     if (typeof WebSocket === 'undefined') {
@@ -163,15 +223,17 @@ export function createOnlineClient(handlers = {}, options = {}) {
     }
 
     intentionalClose = false;
+    activeUrl = targetUrl;
     setStatus('connecting');
 
     connectPromise = new Promise((resolve, reject) => {
       let settled = false;
       let ws;
       try {
-        ws = new WebSocket(wsUrl);
+        ws = new WebSocket(targetUrl);
       } catch (err) {
         connectPromise = null;
+        activeUrl = null;
         setStatus('disconnected');
         onError(err && err.message ? err.message : 'Failed to open WebSocket connection.');
         reject(err);
@@ -207,6 +269,7 @@ export function createOnlineClient(handlers = {}, options = {}) {
       ws.onclose = () => {
         if (socket !== ws) return;
         socket = null;
+        activeUrl = null;
         connectPromise = null;
         outboundQueue = [];
         setStatus('disconnected');
@@ -240,11 +303,13 @@ export function createOnlineClient(handlers = {}, options = {}) {
 
   async function createRoom(playerName, maxPlayers) {
     lastPlayerName = typeof playerName === 'string' ? playerName : '';
-    await connect();
+    const roomCode = generateLocalRoomCode();
+    await connect(roomCode);
     sendPayload({
       type: 'CREATE_ROOM',
       playerName: lastPlayerName,
       maxPlayers,
+      roomCode,
     });
   }
 
@@ -262,7 +327,7 @@ export function createOnlineClient(handlers = {}, options = {}) {
           : '';
 
     lastPlayerName = resolvedName;
-    await connect();
+    await connect(normalizedCode);
 
     const message = {
       type: 'JOIN_ROOM',
@@ -285,24 +350,8 @@ export function createOnlineClient(handlers = {}, options = {}) {
 
   function disconnect() {
     intentionalClose = true;
-    outboundQueue = [];
-    connectPromise = null;
     clearSavedSession();
-
-    if (socket) {
-      const ws = socket;
-      socket = null;
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onerror = null;
-      ws.onclose = null;
-      try {
-        ws.close();
-      } catch {
-        // Ignore close errors
-      }
-    }
-
+    closeActiveSocket();
     setStatus('disconnected');
   }
 
